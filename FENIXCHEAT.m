@@ -401,7 +401,7 @@ static void HOApplyToggle(HOToggle toggle, BOOL unblocked) {
         HORemoveTargetObserversForNames(HOLifecycleNotificationNames());
     }
     if (unblocked && toggle == HOToggleClipboardLog) {
-        UIPasteboard.general.string = @"";
+        [UIPasteboard generalPasteboard].string = @"";
     }
 }
 
@@ -738,7 +738,7 @@ static void HOHookSystem(void) {
     }, &HOOrigUIDeviceName);
     HOReplaceMethod(deviceClass, @selector(identifierForVendor), "ho_deviceVUUID", ^NSUUID *(id self) {
         if (HOUnblocked(HOToggleFakeDevice)) {
-            return [NSUUID UUIDWithUUIDString:HOFakeUUIDString()];
+            return [[NSUUID alloc] initWithUUIDString:HOFakeUUIDString()];
         }
         NSUUID *(*original)(id, SEL) = (void *)HOOrigUIDeviceVUUID;
         return original ? original(self, @selector(identifierForVendor)) : nil;
@@ -1724,7 +1724,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 
 + (void)copyAIResult {
     if (hoAIResult.length > 0) {
-        UIPasteboard.general.string = hoAIResult;
+        [UIPasteboard generalPasteboard].string = hoAIResult;
     }
 }
 
