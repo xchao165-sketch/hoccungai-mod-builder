@@ -2,15 +2,22 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
+#import <ifaddrs.h>
+#import <arpa/inet.h>
+#import <net/if.h>
 
 @class HOSwitch;
+@class HOAIHandler;
 
 #define HO_MENU_TAG 981372
 #define HO_ICON_TAG 981373
 #define HO_ALPHA_LABEL_TAG 981374
 #define HO_SIZE_LABEL_TAG 981375
-#define HO_PANEL_WIDTH 380.0
-#define HO_PANEL_HEIGHT 660.0
+#define HO_ENDPOINT_FIELD_TAG 981376
+#define HO_MODEL_FIELD_TAG 981377
+#define HO_KEY_FIELD_TAG 981378
+#define HO_PANEL_WIDTH 392.0
+#define HO_PANEL_HEIGHT 760.0
 #define HO_ICON_SIZE 56.0
 
 static NSString *const HOIconImageURL = @"https://imgs.search.brave.com/Gll420MeLwA4SVJxJEp_QrJQbBsytXon6-FLTXpSt08/rs:fit:860:0:0:0/g:ce/aHR0cHM6Ly9pbWFn/ZXMucGV4ZWxzLmNv/bS9waG90b3MvMzg4/MDA0OS9wZXhlbHMt/cGhvdG8tMzg4MDA0/OS5qcGVnP2NzPXRp/bnlzcmdiJmRwcj0x/Jnc9NTAw";
@@ -37,9 +44,15 @@ static NSString *const HOIconImageURL = @"https://imgs.search.brave.com/Gll420Me
 + (void)resetZoom;
 + (UIColor *)textColor;
 + (UIView *)menuPanel;
++ (UITextField *)textFieldWithPlaceholder:(NSString *)placeholder frame:(CGRect)frame tag:(NSInteger)tag secure:(BOOL)secure;
 + (void)showFunctions;
 + (void)showSettings;
++ (void)showAccount;
 + (void)toggleStreamMode;
++ (void)solveQuestion;
++ (void)showQuestionList;
++ (void)configChanged:(UITextField *)field;
++ (void)copyAIResult;
 + (void)alphaChanged:(UISlider *)slider;
 + (void)sizeChanged:(UISlider *)slider;
 + (void)languageChanged:(UISegmentedControl *)control;
@@ -66,10 +79,15 @@ typedef NS_ENUM(NSInteger, HOToggle) {
     HOToggleLogout,
     HOToggleSessionJS,
     HOToggleLockWarning,
+    HOToggleOnlineStatus,
+    HOToggleDetectHook,
+    HOToggleFakeDevice,
+    HOToggleClipboardLog,
+    HOToggleFocusBlur,
     HOToggleCount
 };
 
-static BOOL hoStates[HOToggleCount] = {NO, NO, NO, NO, NO};
+static BOOL hoStates[HOToggleCount] = {NO, NO, NO, NO, NO, NO, NO, NO, NO, NO};
 static IMP HOOrigAddObserverBlock;
 static IMP HOOrigAddObserverTarget;
 static IMP HOOrigAddScriptHandler;
@@ -99,6 +117,26 @@ static NSInteger hoTheme = 0;
 static NSInteger hoTab = 0;
 static NSInteger hoAccentColorIndex = 0;
 static NSTimeInterval hoLastTapTime = 0;
+static IMP HOOrigJSONObject;
+static IMP HOOrigFileExists;
+static IMP HOOrigPasteboardString;
+static IMP HOOrigPasteboardSetString;
+static IMP HOOrigPasteboardSetData;
+static IMP HOOrigUIDeviceModel;
+static IMP HOOrigUIDeviceVersion;
+static IMP HOOrigUIDeviceName;
+static IMP HOOrigUIDeviceVUUID;
+static IMP HOOrigMethodChannel;
+static HOAIHandler *hoAIHandler;
+static WKWebView *hoLastWebView;
+static NSMutableArray<NSDictionary *> *hoQuestionSets;
+static NSHashTable<WKUserContentController *> *hoAIRegisteredControllers;
+static NSString *hoAIEndpoint = @"";
+static NSString *hoAIModel = @"gpt-4o-mini";
+static NSString *hoAIKey = @"";
+static NSString *hoAIResult = @"";
+static NSString *hoFakeUUID;
+static BOOL hoAIbusy = NO;
 
 static BOOL HOUnblocked(HOToggle toggle) {
     return hoStates[toggle];
@@ -140,6 +178,16 @@ static NSString *HOFeatureDetail(HOToggle toggle, BOOL on) {
             return HOLocalized(@"Bật: JS session/device chạy lại", @"On: session/device JS works", @"开：允许会话与设备 JS");
         case HOToggleLockWarning:
             return HOLocalized(@"Bật: không gắn cờ rời bài", @"On: no leave-page flag", @"开：不标记离开页面");
+        case HOToggleOnlineStatus:
+            return HOLocalized(@"Bật: luôn hiển thị online", @"On: always show online", @"开：始终在线");
+        case HOToggleDetectHook:
+            return HOLocalized(@"Bật: giấu hook / jailbreak", @"On: hide hook / jailbreak", @"开：隐藏越狱与注入");
+        case HOToggleFakeDevice:
+            return HOLocalized(@"Bật: fake model / UUID / iOS", @"On: fake model / UUID / iOS", @"开：伪造设备信息");
+        case HOToggleClipboardLog:
+            return HOLocalized(@"Bật: chặn clipboard / log", @"On: block clipboard / log", @"开：拦截剪贴板与日志");
+        case HOToggleFocusBlur:
+            return HOLocalized(@"Bật: không mất focus khi rời app", @"On: keep focus when leaving", @"开：离开应用保持焦点");
         default:
             return HOLocalized(@"Bật: MOD đang mở", @"On: MOD is allowing this", @"开：MOD 正在放行");
     }
@@ -162,7 +210,110 @@ static NSSet<NSString *> *HOLogoutHandlerNames(void) {
 }
 
 static NSArray<NSString *> *HOBlockedJSMarkers(void) {
-    return @[@"ph_thiet_bi_app_tu_app", @"app_da_co_phien", @"app_khong_vao_duoc", @"app_dang_xuat", @"__luiTrongTrang", @"fltConsoleMessage"];
+    return @[@"app_da_co_phien", @"app_khong_vao_duoc", @"app_dang_xuat", @"__luiTrongTrang"];
+}
+
+static NSArray<NSString *> *HOOnlineJSMarkers(void) {
+    return @[@"status_online", @"presence", @"heartbeat", @"keep_alive", @"active_device_id"];
+}
+
+static NSArray<NSString *> *HOFakeDeviceJSMarkers(void) {
+    return @[@"ph_thiet_bi_app_tu_app", @"stable_device_uuid", @"getDeviceInfo", @"device_info_plus"];
+}
+
+static NSArray<NSString *> *HOLogJSMarkers(void) {
+    return @[@"fltConsoleMessage", @"console.log", @"debugPrint"];
+}
+
+static BOOL HOContainsMarker(NSString *script, NSArray<NSString *> *markers) {
+    for (NSString *marker in markers) {
+        if ([script containsString:marker]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static NSString *HOFakeUUIDString(void) {
+    if (!hoFakeUUID) {
+        hoFakeUUID = [NSUUID UUID].UUIDString;
+    }
+    return hoFakeUUID;
+}
+
+static BOOL HOIsJailbreakPath(NSString *path) {
+    NSArray<NSString *> *markers = @[@"/Applications/Cydia.app", @"/Applications/Sileo.app", @"/bin/bash", @"/bin/sh", @"/usr/sbin/sshd", @"/etc/apt", @"/private/var/lib/apt", @"/private/var/lib/cydia", @"/Library/MobileSubstrate", @"/usr/lib/frida", @"frida-server"];
+    for (NSString *marker in markers) {
+        if ([path containsString:marker]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL HOJailbreakDetected(void) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    for (NSString *path in @[@"/Applications/Cydia.app", @"/Applications/Sileo.app", @"/bin/bash", @"/usr/sbin/sshd", @"/etc/apt", @"/private/var/lib/apt", @"/Library/MobileSubstrate"]) {
+        if ([manager fileExistsAtPath:path]) {
+            return YES;
+        }
+    }
+    if ([UIApplication.sharedApplication canOpenURL:[NSURL URLWithString:@"cydia://"]]) {
+        return YES;
+    }
+    return NO;
+}
+
+static NSString *HOLocalIP(void) {
+    struct ifaddrs *interfaces = NULL;
+    NSString *result = @"N/A";
+    if (getifaddrs(&interfaces) == 0) {
+        struct ifaddrs *cursor = interfaces;
+        while (cursor) {
+            if (cursor->ifa_addr->sa_family == AF_INET && (cursor->ifa_flags & IFF_RUNNING)) {
+                NSString *name = [NSString stringWithUTF8String:cursor->ifa_name];
+                if ([name isEqualToString:@"en0"] || [name isEqualToString:@"en1"]) {
+                    char address[INET_ADDRSTRLEN] = {0};
+                    inet_ntop(AF_INET, &((struct sockaddr_in *)cursor->ifa_addr)->sin_addr, address, sizeof(address));
+                    result = [NSString stringWithUTF8String:address] ?: result;
+                    break;
+                }
+            }
+            cursor = cursor->ifa_next;
+        }
+        freeifaddrs(interfaces);
+    }
+    return result;
+}
+
+static NSString *HOMaskedStoredToken(void) {
+    NSDictionary *values = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    for (NSString *key in values) {
+        NSString *lower = key.lowercaseString;
+        if (!([lower containsString:@"token"] || [lower containsString:@"session"] || [lower containsString:@"auth"])) {
+            continue;
+        }
+        id value = values[key];
+        if ([value isKindOfClass:NSString.class] && ((NSString *)value).length > 0) {
+            NSString *text = (NSString *)value;
+            NSInteger visible = MIN(6, (NSInteger)text.length);
+            return [NSString stringWithFormat:@"%@ = %@… (%lu chars)", key, [text substringToIndex:visible], (unsigned long)text.length];
+        }
+        return [NSString stringWithFormat:@"%@ = %@", key, value];
+    }
+    return @"Không lưu token trong UserDefaults";
+}
+
+static NSDictionary *HOFakeDeviceInfo(void) {
+    return @{
+        @"model": @"iPhone16,2",
+        @"name": @"iPhone",
+        @"systemVersion": @"18.5",
+        @"identifierForVendor": HOFakeUUIDString(),
+        @"uuid": HOFakeUUIDString(),
+        @"stable_device_uuid": HOFakeUUIDString(),
+        @"isPhysicalDevice": @YES
+    };
 }
 
 static void HORemoveViewsInView(UIView *view) {
@@ -245,6 +396,13 @@ static void HOApplyToggle(HOToggle toggle, BOOL unblocked) {
     if (unblocked && toggle == HOToggleLogout) {
         HORemoveLogoutScriptHandlers();
     }
+    if (unblocked && toggle == HOToggleFocusBlur) {
+        HORemoveBlockObserversForNames(HOLifecycleNotificationNames());
+        HORemoveTargetObserversForNames(HOLifecycleNotificationNames());
+    }
+    if (unblocked && toggle == HOToggleClipboardLog) {
+        UIPasteboard.general.string = @"";
+    }
 }
 
 static void HOReplaceMethod(Class cls, SEL selector, const char *aliasName, id block, IMP *originalOut) {
@@ -277,6 +435,11 @@ static void HOReplaceMethod(Class cls, SEL selector, const char *aliasName, id b
     }
 }
 
+static void HOReplaceClassMethod(Class cls, SEL selector, const char *aliasName, id block, IMP *originalOut) {
+    Class metaclass = object_getClass((id)cls);
+    HOReplaceMethod(metaclass, selector, aliasName, block, originalOut);
+}
+
 static void HOHookNotificationCenter(void) {
     Class centerClass = NSNotificationCenter.class;
 
@@ -287,7 +450,7 @@ static void HOHookNotificationCenter(void) {
         } else if ([HORecordNotificationNames() containsObject:name]) {
             allowed = !HOUnblocked(HOToggleRecord);
         } else if ([HOLifecycleNotificationNames() containsObject:name]) {
-            allowed = !HOUnblocked(HOToggleLockWarning);
+            allowed = !(HOUnblocked(HOToggleLockWarning) || HOUnblocked(HOToggleFocusBlur));
         }
         if (!allowed) {
             return [NSObject new];
@@ -310,7 +473,7 @@ static void HOHookNotificationCenter(void) {
         } else if ([HORecordNotificationNames() containsObject:name]) {
             allowed = !HOUnblocked(HOToggleRecord);
         } else if ([HOLifecycleNotificationNames() containsObject:name]) {
-            allowed = !HOUnblocked(HOToggleLockWarning);
+            allowed = !(HOUnblocked(HOToggleLockWarning) || HOUnblocked(HOToggleFocusBlur));
         }
         if (!allowed) {
             return;
@@ -331,6 +494,13 @@ static void HOHookNotificationCenter(void) {
 static void HOHookWebView(void) {
     HOReplaceMethod(WKUserContentController.class, @selector(addScriptMessageHandler:name:), "ho_addScriptMessageHandler:name:", ^void(WKUserContentController *self, id<WKScriptMessageHandler> handler, NSString *name) {
         [hoScriptControllers addObject:self];
+        if ([name isEqualToString:@"fenix_solve"]) {
+            void (*original)(id, SEL, id, NSString *) = (void *)HOOrigAddScriptHandler;
+            if (original) {
+                original(self, @selector(addScriptMessageHandler:name:), hoAIHandler, name);
+            }
+            return;
+        }
         if (HOUnblocked(HOToggleLogout) && [HOLogoutHandlerNames() containsObject:name]) {
             return;
         }
@@ -349,21 +519,46 @@ static void HOHookWebView(void) {
     }, &HOOrigRemoveScriptHandler);
 
     HOReplaceMethod(WKWebView.class, @selector(evaluateJavaScript:completionHandler:), "ho_evaluateJavaScript:completionHandler:", ^void(WKWebView *self, NSString *script, void (^completion)(id, NSError *)) {
-        if (HOUnblocked(HOToggleSessionJS)) {
-            for (NSString *marker in HOBlockedJSMarkers()) {
-                if ([script containsString:marker]) {
-                    if (completion) {
-                        completion(nil, nil);
-                    }
-                    return;
-                }
+        hoLastWebView = self;
+        BOOL blocked = NO;
+        if (HOUnblocked(HOToggleSessionJS) && HOContainsMarker(script, HOBlockedJSMarkers())) {
+            blocked = YES;
+        }
+        if (HOUnblocked(HOToggleOnlineStatus) && HOContainsMarker(script, HOOnlineJSMarkers())) {
+            blocked = YES;
+        }
+        if (HOUnblocked(HOToggleFakeDevice) && HOContainsMarker(script, HOFakeDeviceJSMarkers())) {
+            blocked = YES;
+        }
+        if (HOUnblocked(HOToggleClipboardLog) && HOContainsMarker(script, HOLogJSMarkers())) {
+            blocked = YES;
+        }
+        if (blocked) {
+            if (completion) {
+                completion(nil, nil);
             }
+            return;
         }
         void (*original)(id, SEL, NSString *, void (^)(id, NSError *)) = (void *)HOOrigEvaluateJS;
         if (original) {
             original(self, @selector(evaluateJavaScript:completionHandler:), script, completion);
         }
     }, &HOOrigEvaluateJS);
+}
+
+static void HOEnsureAIHandler(void) {
+    if (!HOOrigAddScriptHandler || !hoAIHandler) {
+        return;
+    }
+    void (*original)(id, SEL, id, NSString *) = (void *)HOOrigAddScriptHandler;
+    SEL selector = @selector(addScriptMessageHandler:name:);
+    for (WKUserContentController *controller in hoScriptControllers.copy) {
+        if ([hoAIRegisteredControllers containsObject:controller]) {
+            continue;
+        }
+        original(controller, selector, hoAIHandler, @"fenix_solve");
+        [hoAIRegisteredControllers addObject:controller];
+    }
 }
 
 static BOOL HOIsScreenshotMethod(NSString *method) {
@@ -381,6 +576,16 @@ static BOOL HOIsScreenshotMethod(NSString *method) {
 
 static BOOL HOIsRecordMethod(NSString *method) {
     return [method isEqualToString:@"preventScreenRecordOn"] || [method isEqualToString:@"enablePreventScreenRecording"];
+}
+
+static BOOL HOIsOnlineMethod(NSString *method) {
+    NSString *lower = method.lowercaseString;
+    return [lower containsString:@"online"] || [lower containsString:@"presence"] || [lower containsString:@"heartbeat"] || [lower containsString:@"keepalive"] || [lower containsString:@"activedevice"];
+}
+
+static BOOL HOIsDeviceMethod(NSString *method) {
+    NSString *lower = method.lowercaseString;
+    return [lower containsString:@"deviceinfo"] || [lower containsString:@"getiosinfo"] || [lower containsString:@"stable_device_uuid"] || [lower containsString:@"uuid"];
 }
 
 static void HOAnswer(id result, id value) {
@@ -434,6 +639,112 @@ static void HOHookPlugins(void) {
     }
 }
 
+static void HOHookMethodChannels(void) {
+    Class cls = NSClassFromString(@"FlutterMethodChannel");
+    if (!cls) {
+        return;
+    }
+    HOReplaceMethod(cls, @selector(handleMethodCall:result:), "ho_channel_handleMethodCall:result:", ^void(id self, id call, id result) {
+        NSString *method = nil;
+        @try {
+            method = [call valueForKey:@"method"];
+        } @catch (__unused NSException *exception) {
+            method = nil;
+        }
+        if (HOUnblocked(HOToggleOnlineStatus) && HOIsOnlineMethod(method)) {
+            HOAnswer(result, @YES);
+            return;
+        }
+        if (HOUnblocked(HOToggleFakeDevice) && HOIsDeviceMethod(method)) {
+            HOAnswer(result, HOFakeDeviceInfo());
+            return;
+        }
+        void (*original)(id, SEL, id, id) = (void *)HOOrigMethodChannel;
+        if (original) {
+            original(self, @selector(handleMethodCall:result:), call, result);
+        }
+    }, &HOOrigMethodChannel);
+}
+
+static void HOCollectQuestionSets(id object);
+
+static void HOHookSystem(void) {
+    HOReplaceClassMethod(NSJSONSerialization.class, @selector(JSONObjectWithData:options:error:), "ho_JSONObjectWithData:options:error:", ^id(id self, NSData *data, NSJSONReadingOptions options, NSError **error) {
+        id (*original)(id, SEL, NSData *, NSJSONReadingOptions, NSError **) = (void *)HOOrigJSONObject;
+        id object = original ? original(self, @selector(JSONObjectWithData:options:error:), data, options, error) : nil;
+        if (object) {
+            HOCollectQuestionSets(object);
+        }
+        return object;
+    }, &HOOrigJSONObject);
+
+    HOReplaceMethod(NSFileManager.class, @selector(fileExistsAtPath:), "ho_fileExistsAtPath:", ^BOOL(id self, NSString *path) {
+        if (HOUnblocked(HOToggleDetectHook) && HOIsJailbreakPath(path)) {
+            return NO;
+        }
+        BOOL (*original)(id, SEL, NSString *) = (void *)HOOrigFileExists;
+        return original ? original(self, @selector(fileExistsAtPath:), path) : NO;
+    }, &HOOrigFileExists);
+
+    HOReplaceMethod(UIPasteboard.class, @selector(string), "ho_pasteboardString", ^NSString *(id self) {
+        if (HOUnblocked(HOToggleClipboardLog)) {
+            return @"";
+        }
+        NSString *(*original)(id, SEL) = (void *)HOOrigPasteboardString;
+        return original ? original(self, @selector(string)) : @"";
+    }, &HOOrigPasteboardString);
+
+    HOReplaceMethod(UIPasteboard.class, @selector(setString:), "ho_pasteboardSetString:", ^void(id self, NSString *value) {
+        if (HOUnblocked(HOToggleClipboardLog)) {
+            return;
+        }
+        void (*original)(id, SEL, NSString *) = (void *)HOOrigPasteboardSetString;
+        if (original) {
+            original(self, @selector(setString:), value);
+        }
+    }, &HOOrigPasteboardSetString);
+
+    HOReplaceMethod(UIPasteboard.class, @selector(setData:forPasteboardType:), "ho_pasteboardSetData:forPasteboardType:", ^void(id self, NSData *data, NSString *type) {
+        if (HOUnblocked(HOToggleClipboardLog)) {
+            return;
+        }
+        void (*original)(id, SEL, NSData *, NSString *) = (void *)HOOrigPasteboardSetData;
+        if (original) {
+            original(self, @selector(setData:forPasteboardType:), data, type);
+        }
+    }, &HOOrigPasteboardSetData);
+
+    Class deviceClass = UIDevice.class;
+    HOReplaceMethod(deviceClass, @selector(model), "ho_deviceModel", ^NSString *(id self) {
+        if (HOUnblocked(HOToggleFakeDevice)) {
+            return @"iPhone16,2";
+        }
+        NSString *(*original)(id, SEL) = (void *)HOOrigUIDeviceModel;
+        return original ? original(self, @selector(model)) : @"iPhone";
+    }, &HOOrigUIDeviceModel);
+    HOReplaceMethod(deviceClass, @selector(systemVersion), "ho_deviceVersion", ^NSString *(id self) {
+        if (HOUnblocked(HOToggleFakeDevice)) {
+            return @"18.5";
+        }
+        NSString *(*original)(id, SEL) = (void *)HOOrigUIDeviceVersion;
+        return original ? original(self, @selector(systemVersion)) : @"";
+    }, &HOOrigUIDeviceVersion);
+    HOReplaceMethod(deviceClass, @selector(name), "ho_deviceName", ^NSString *(id self) {
+        if (HOUnblocked(HOToggleFakeDevice)) {
+            return @"iPhone";
+        }
+        NSString *(*original)(id, SEL) = (void *)HOOrigUIDeviceName;
+        return original ? original(self, @selector(name)) : @"";
+    }, &HOOrigUIDeviceName);
+    HOReplaceMethod(deviceClass, @selector(identifierForVendor), "ho_deviceVUUID", ^NSUUID *(id self) {
+        if (HOUnblocked(HOToggleFakeDevice)) {
+            return [NSUUID UUIDWithUUIDString:HOFakeUUIDString()];
+        }
+        NSUUID *(*original)(id, SEL) = (void *)HOOrigUIDeviceVUUID;
+        return original ? original(self, @selector(identifierForVendor)) : nil;
+    }, &HOOrigUIDeviceVUUID);
+}
+
 static void HOHookLifecycleDelegates(void) {
     NSArray<NSDictionary *> *specs = @[
         @{@"class": @"_TtC6Runner11AppDelegate", @"selector": @"applicationWillResignActive:", @"alias": @"ho_applicationWillResignActive:"},
@@ -451,7 +762,7 @@ static void HOHookLifecycleDelegates(void) {
         SEL selector = NSSelectorFromString(selectorName);
         IMP capturedOriginal = NULL;
         HOReplaceMethod(cls, selector, [spec[@"alias"] UTF8String], ^void(id self, id argument) {
-            if (HOUnblocked(HOToggleLockWarning)) {
+            if (HOUnblocked(HOToggleLockWarning) || HOUnblocked(HOToggleFocusBlur)) {
                 return;
             }
             IMP stored = (IMP)[hoLifecycleOriginals[key] pointerValue];
@@ -483,7 +794,7 @@ static BOOL HOLooksLikeLockWarning(UIViewController *viewController) {
 
 static void HOHookAlerts(void) {
     HOReplaceMethod(UIViewController.class, @selector(presentViewController:animated:completion:), "ho_presentViewController:animated:completion:", ^void(UIViewController *self, UIViewController *viewController, BOOL animated, void (^completion)(void)) {
-        if (HOUnblocked(HOToggleLockWarning) && HOLooksLikeLockWarning(viewController)) {
+        if ((HOUnblocked(HOToggleLockWarning) || HOUnblocked(HOToggleFocusBlur)) && HOLooksLikeLockWarning(viewController)) {
             if (completion) {
                 completion();
             }
@@ -529,6 +840,266 @@ static void HOHookAlerts(void) {
 @end
 
 @implementation HOSwitch
+@end
+
+static NSString *HOStringValue(id value) {
+    if ([value isKindOfClass:NSString.class]) {
+        return value;
+    }
+    if ([value isKindOfClass:NSNumber.class]) {
+        return ((NSNumber *)value).stringValue;
+    }
+    return @"";
+}
+
+static NSString *HOFirstValue(NSDictionary *dictionary, NSArray<NSString *> *keys) {
+    for (NSString *key in keys) {
+        id value = dictionary[key];
+        NSString *text = HOStringValue(value);
+        if (text.length > 0) {
+            return text;
+        }
+    }
+    return @"";
+}
+
+static void HOCollectQuestionSetsDepth(id object, NSInteger depth) {
+    if (depth > 6 || !object) {
+        return;
+    }
+    if ([object isKindOfClass:NSArray.class]) {
+        for (id item in (NSArray *)object) {
+            HOCollectQuestionSetsDepth(item, depth + 1);
+        }
+        return;
+    }
+    if (![object isKindOfClass:NSDictionary.class]) {
+        return;
+    }
+    NSDictionary *dictionary = (NSDictionary *)object;
+    for (NSString *key in dictionary) {
+        NSString *lower = key.lowercaseString;
+        BOOL listKey = [lower containsString:@"de_thi"] || [lower containsString:@"quiz"] || [lower containsString:@"bai_tap"] || [lower containsString:@"exam"] || [lower containsString:@"question"];
+        id value = dictionary[key];
+        if (listKey && [value isKindOfClass:NSArray.class]) {
+            for (id item in (NSArray *)value) {
+                if (![item isKindOfClass:NSDictionary.class]) {
+                    continue;
+                }
+                NSDictionary *entry = (NSDictionary *)item;
+                NSString *title = HOFirstValue(entry, @[@"ten_de_thi", @"ten_bai_tap", @"ten_quiz", @"title", @"name", @"de_thi_mo_ta"]);
+                NSString *identifier = HOFirstValue(entry, @[@"id_de_thi", @"id_quiz", @"id_bai_tap", @"id", @"examId", @"quizId"]);
+                NSString *url = HOFirstValue(entry, @[@"url", @"link", @"route", @"href"]);
+                if (title.length == 0 && identifier.length == 0) {
+                    continue;
+                }
+                if (title.length == 0) {
+                    title = [NSString stringWithFormat:@"Bài %@", identifier];
+                }
+                BOOL duplicate = NO;
+                for (NSDictionary *existing in hoQuestionSets) {
+                    if ([HOStringValue(existing[@"id"]) isEqualToString:identifier] && [HOStringValue(existing[@"title"]) isEqualToString:title]) {
+                        duplicate = YES;
+                        break;
+                    }
+                }
+                if (!duplicate && hoQuestionSets.count < 60) {
+                    [hoQuestionSets addObject:@{@"title": title, @"id": identifier, @"url": url}];
+                }
+            }
+        }
+        HOCollectQuestionSetsDepth(value, depth + 1);
+    }
+}
+
+static void HOCollectQuestionSets(id object) {
+    if (!hoQuestionSets) {
+        hoQuestionSets = [NSMutableArray array];
+    }
+    HOCollectQuestionSetsDepth(object, 0);
+}
+
+static NSString *HOEscapeJS(NSString *text) {
+    NSString *escaped = [text stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@"\r" withString:@"\\r"];
+    return escaped;
+}
+
+static WKWebView *HOFindWebViewInView(UIView *view) {
+    if ([view isKindOfClass:WKWebView.class]) {
+        return (WKWebView *)view;
+    }
+    for (UIView *subview in view.subviews.copy) {
+        WKWebView *found = HOFindWebViewInView(subview);
+        if (found) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+static WKWebView *HOCurrentWebView(void) {
+    if (hoLastWebView && hoLastWebView.superview) {
+        return hoLastWebView;
+    }
+    UIWindow *window = [HOMenu appWindow];
+    return window ? HOFindWebViewInView(window) : nil;
+}
+
+static void HOEvaluateOriginal(WKWebView *webView, NSString *script, void (^completion)(id, NSError *)) {
+    if (!webView || !HOOrigEvaluateJS) {
+        if (completion) {
+            completion(nil, nil);
+        }
+        return;
+    }
+    void (*original)(id, SEL, NSString *, void (^)(id, NSError *)) = (void *)HOOrigEvaluateJS;
+    original(webView, @selector(evaluateJavaScript:completionHandler:), script, completion);
+}
+
+static void HOInjectSolveButton(void) {
+    WKWebView *webView = HOCurrentWebView();
+    if (!webView) {
+        return;
+    }
+    NSString *script = @"(function(){var id='fenix_solve_btn';if(document.getElementById(id))return;var b=document.createElement('button');b.id=id;b.textContent='Giải';b.style.position='fixed';b.style.zIndex='999999';b.style.right='14px';b.style.bottom='118px';b.style.padding='9px 15px';b.style.borderRadius='18px';b.style.background='linear-gradient(135deg,#22d3ee,#a855f7)';b.style.color='#fff';b.style.font='600 14px -apple-system';b.style.boxShadow='0 6px 18px rgba(0,0,0,.35)';b.onclick=function(){window.webkit.messageHandlers.fenix_solve.postMessage('solve');};document.body.appendChild(b);})()";
+    HOEvaluateOriginal(webView, script, nil);
+}
+
+static void HOPresentAIResult(NSString *text) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        hoAIResult = text ?: @"";
+        UIViewController *controller = [HOMenu topViewController];
+        if (!controller) {
+            return;
+        }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"FENIXCHEAT AI" message:hoAIResult preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Copy", @"Copy", @"复制") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [HOMenu copyAIResult];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Đóng", @"Close", @"关闭") style:UIAlertActionStyleCancel handler:nil]];
+        [controller presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+static NSString *HOAIAnswerFromJSON(NSData *data) {
+    if (!data) {
+        return @"";
+    }
+    NSError *error = nil;
+    id object = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:&error];
+    if ([object isKindOfClass:NSDictionary.class]) {
+        NSDictionary *dictionary = (NSDictionary *)object;
+        NSArray *choices = dictionary[@"choices"];
+        if ([choices isKindOfClass:NSArray.class] && choices.count > 0 && [choices[0] isKindOfClass:NSDictionary.class]) {
+            NSDictionary *choice = choices[0];
+            NSDictionary *message = choice[@"message"];
+            if ([message isKindOfClass:NSDictionary.class]) {
+                NSString *content = HOStringValue(message[@"content"]);
+                if (content.length > 0) {
+                    return content;
+                }
+            }
+            NSString *text = HOStringValue(choice[@"text"]);
+            if (text.length > 0) {
+                return text;
+            }
+        }
+        NSString *answer = HOFirstValue(dictionary, @[@"answer", @"response", @"content", @"message"]);
+        if (answer.length > 0) {
+            return answer;
+        }
+    }
+    NSString *raw = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return raw.length > 4000 ? [raw substringToIndex:4000] : (raw ?: @"");
+}
+
+static void HOCallAI(NSString *question) {
+    if (hoAIbusy) {
+        HOPresentAIResult(HOLocalized(@"AI đang xử lý câu trước.", @"AI is still processing.", @"AI 正在处理上一题。"));
+        return;
+    }
+    if (hoAIEndpoint.length == 0 || hoAIKey.length == 0) {
+        HOPresentAIResult(HOLocalized(@"Vào tab Tài khoản → nhập API endpoint và key.", @"Open Account tab → enter API endpoint and key.", @"请在账户页填写 API 地址与密钥。"));
+        return;
+    }
+    NSURL *url = [NSURL URLWithString:hoAIEndpoint];
+    if (!url) {
+        HOPresentAIResult(HOLocalized(@"API endpoint không hợp lệ.", @"Invalid API endpoint.", @"API 地址无效。"));
+        return;
+    }
+    hoAIbusy = YES;
+    NSString *prompt = [NSString stringWithFormat:@"%@\n\n%@", HOLocalized(@"Giải câu hỏi trắc nghiệm sau bằng tiếng Việt. Trả lời đáp án đúng và giải thích ngắn gọn.", @"Solve the multiple-choice question in Vietnamese. Give the correct answer and a short explanation.", @"请解答以下选择题，用中文给出正确答案和简短解释。"), question];
+    NSDictionary *body = @{
+        @"model": hoAIModel.length > 0 ? hoAIModel : @"gpt-4o-mini",
+        @"messages": @[@{@"role": @"system", @"content": @"You are a precise exam solver."}, @{@"role": @"user", @"content": prompt}],
+        @"temperature": @0.2
+    };
+    NSError *jsonError = nil;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:body options:0 error:&jsonError];
+    if (!jsonData) {
+        hoAIbusy = NO;
+        HOPresentAIResult(jsonError.localizedDescription ?: @"JSON error");
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:[NSString stringWithFormat:@"Bearer %@", hoAIKey] forHTTPHeaderField:@"Authorization"];
+    request.HTTPBody = jsonData;
+    request.timeoutInterval = 30;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, __unused NSURLResponse *response, NSError *error) {
+        hoAIbusy = NO;
+        if (error) {
+            HOPresentAIResult(error.localizedDescription);
+            return;
+        }
+        NSString *answer = HOAIAnswerFromJSON(data);
+        HOPresentAIResult(answer.length > 0 ? answer : HOLocalized(@"AI không trả về nội dung.", @"AI returned no content.", @"AI 未返回内容。"));
+    }];
+    [task resume];
+}
+
+static void HOFetchQuestionAndSolve(void) {
+    WKWebView *webView = HOCurrentWebView();
+    if (!webView) {
+        HOPresentAIResult(HOLocalized(@"Không tìm thấy WebView bài học.", @"Question WebView not found.", @"未找到题目 WebView。"));
+        return;
+    }
+    NSString *script = @"(function(){var sels=['.question-text','.cau-hoi','.question','.content','#question','article','main'];var el=null;for(var i=0;i<sels.length;i++){el=document.querySelector(sels[i]);if(el&&el.innerText&&el.innerText.trim().length>10)break;}if(!el)el=document.body;return el?el.innerText.slice(0,4000):'';})()";
+    HOEvaluateOriginal(webView, script, ^(id result, __unused NSError *error) {
+        NSString *question = [result isKindOfClass:NSString.class] ? result : @"";
+        question = [question stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (question.length == 0) {
+            question = HOLocalized(@"Không đọc được câu hỏi từ DOM. Hãy bấm lại khi câu hỏi đã hiển thị.", @"Could not read DOM question. Tap again when the question is visible.", @"无法读取题目，请题目显示后重试。");
+        }
+        HOCallAI(question);
+    });
+    HOInjectSolveButton();
+}
+
+static void HOOpenQuestionSet(NSDictionary *entry) {
+    WKWebView *webView = HOCurrentWebView();
+    if (!webView) {
+        return;
+    }
+    NSString *identifier = HOEscapeJS(HOStringValue(entry[@"id"]));
+    NSString *url = HOEscapeJS(HOStringValue(entry[@"url"]));
+    NSString *script = [NSString stringWithFormat:@"(function(){var id='%@';try{if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler){window.flutter_inappwebview.callHandler('bat_dau_thi',id);window.flutter_inappwebview.callHandler('startExam',id);}}catch(e){}if('%@'.length>0){window.location.href='%@';}})()", identifier, url, url];
+    HOEvaluateOriginal(webView, script, nil);
+}
+
+@interface HOAIHandler : NSObject <WKScriptMessageHandler>
+@end
+
+@implementation HOAIHandler
+- (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
+    if ([message.name isEqualToString:@"fenix_solve"]) {
+        [HOMenu solveQuestion];
+    }
+}
 @end
 
 @implementation HOMenu
@@ -709,8 +1280,8 @@ static void HOHookAlerts(void) {
     icon.clipsToBounds = YES;
     icon.imageView.contentMode = UIViewContentModeScaleAspectFill;
     icon.imageView.clipsToBounds = YES;
-    icon.accessibilityLabel = @"MOD MENU BY ANONYMOUS";
-    [icon setTitle:@"M" forState:UIControlStateNormal];
+    icon.accessibilityLabel = @"FENIXCHEAT";
+    [icon setTitle:@"F" forState:UIControlStateNormal];
     [icon setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     [icon addTarget:self action:@selector(restore) forControlEvents:UIControlEventTouchUpInside];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleIconPan:)];
@@ -748,7 +1319,7 @@ static void HOHookAlerts(void) {
     hoMenuWindow.hidden = NO;
     hoMenuWindow.alpha = hoMenuAlpha;
     hoIconVisible = NO;
-    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.15 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+    [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
         panel.alpha = 1.0;
         panel.transform = CGAffineTransformMakeScale(hoMenuScale, hoMenuScale);
     } completion:nil];
@@ -790,6 +1361,23 @@ static void HOHookAlerts(void) {
     return button;
 }
 
++ (UITextField *)textFieldWithPlaceholder:(NSString *)placeholder frame:(CGRect)frame tag:(NSInteger)tag secure:(BOOL)secure {
+    UITextField *field = [[UITextField alloc] initWithFrame:frame];
+    field.tag = tag;
+    field.placeholder = placeholder;
+    field.secureTextEntry = secure;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.spellCheckingType = UITextSpellCheckingTypeNo;
+    field.textColor = [self textColor];
+    field.font = [UIFont systemFontOfSize:12];
+    field.borderStyle = UITextBorderStyleRoundedRect;
+    field.backgroundColor = hoTheme == 0 ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:1.0 alpha:0.65];
+    field.returnKeyType = UIReturnKeyDone;
+    [field addTarget:self action:@selector(configChanged:) forControlEvents:UIControlEventEditingDidEnd];
+    return field;
+}
+
 + (UIView *)buildPanel {
     UIColor *accent = HOAccentColor();
     UIColor *rowColor = hoTheme == 0 ? [UIColor colorWithWhite:1.0 alpha:0.055] : [UIColor colorWithWhite:0.0 alpha:0.05];
@@ -822,24 +1410,29 @@ static void HOHookAlerts(void) {
     gear.titleLabel.font = [UIFont systemFontOfSize:22];
     gear.backgroundColor = hoTab == 1 ? [accent colorWithAlphaComponent:0.30] : [UIColor colorWithWhite:0.5 alpha:0.12];
     [panel.contentView addSubview:gear];
+    UIButton *account = [self buttonWithTitle:@"◎" frame:CGRectMake(8, 186, 40, 40) action:@selector(showAccount) target:self];
+    account.titleLabel.font = [UIFont systemFontOfSize:22];
+    account.backgroundColor = hoTab == 2 ? [accent colorWithAlphaComponent:0.30] : [UIColor colorWithWhite:0.5 alpha:0.12];
+    [panel.contentView addSubview:account];
     [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Chức năng", @"Functions", @"功能") frame:CGRectMake(4, 128, 48, 12) fontSize:9 bold:NO]];
     [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Cài đặt", @"Settings", @"设置") frame:CGRectMake(4, 178, 48, 12) fontSize:9 bold:NO]];
+    [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Tài khoản", @"Account", @"账户") frame:CGRectMake(4, 228, 48, 12) fontSize:9 bold:NO]];
 
-    CGFloat x = 66.0;
-    CGFloat w = 270.0;
-    [panel.contentView addSubview:[self labelWithText:@"MOD MENU BY ANONYMOUS" frame:CGRectMake(x, 14, 210, 26) fontSize:16 bold:YES]];
-    [panel.contentView addSubview:[self labelWithText:HOLocalized(@"BẬT = chụp thường, không đen", @"ON = normal capture, no black", @"开：正常截图，不黑屏") frame:CGRectMake(x, 42, 220, 16) fontSize:11 bold:NO]];
+    CGFloat x = 68.0;
+    CGFloat w = 272.0;
+    [panel.contentView addSubview:[self labelWithText:@"FENIXCHEAT" frame:CGRectMake(x, 14, 190, 26) fontSize:18 bold:YES]];
+    [panel.contentView addSubview:[self labelWithText:HOLocalized(@"BẬT = bỏ chặn · TẮT = bảo vệ", @"ON = unblock · OFF = protect", @"开=放行 · 关=保护") frame:CGRectMake(x, 42, 220, 16) fontSize:11 bold:NO]];
 
-    UIButton *closeButton = [self buttonWithTitle:@"X" frame:CGRectMake(282, 14, 28, 28) action:@selector(closePanel) target:self];
+    UIButton *closeButton = [self buttonWithTitle:@"X" frame:CGRectMake(292, 14, 28, 28) action:@selector(closePanel) target:self];
     [panel.contentView addSubview:closeButton];
-    UIButton *exitButton = [self buttonWithTitle:HOLocalized(@"Thoát", @"Exit", @"退出") frame:CGRectMake(316, 14, 52, 28) action:@selector(close) target:self];
+    UIButton *exitButton = [self buttonWithTitle:HOLocalized(@"Thoát", @"Exit", @"退出") frame:CGRectMake(326, 14, 52, 28) action:@selector(close) target:self];
     [panel.contentView addSubview:exitButton];
 
-    UIButton *moon = [self buttonWithTitle:@"☾" frame:CGRectMake(344, 100, 28, 28) action:@selector(useDarkTheme) target:self];
+    UIButton *moon = [self buttonWithTitle:@"☾" frame:CGRectMake(356, 100, 28, 28) action:@selector(useDarkTheme) target:self];
     moon.titleLabel.font = [UIFont systemFontOfSize:20];
     moon.backgroundColor = hoTheme == 0 ? [accent colorWithAlphaComponent:0.28] : [UIColor colorWithWhite:0.5 alpha:0.12];
     [panel.contentView addSubview:moon];
-    UIButton *sun = [self buttonWithTitle:@"☀" frame:CGRectMake(344, 138, 28, 28) action:@selector(useLightTheme) target:self];
+    UIButton *sun = [self buttonWithTitle:@"☀" frame:CGRectMake(356, 138, 28, 28) action:@selector(useLightTheme) target:self];
     sun.titleLabel.font = [UIFont systemFontOfSize:18];
     sun.backgroundColor = hoTheme == 1 ? [accent colorWithAlphaComponent:0.28] : [UIColor colorWithWhite:0.5 alpha:0.12];
     [panel.contentView addSubview:sun];
@@ -860,29 +1453,34 @@ static void HOHookAlerts(void) {
     [pill addSubview:pillLabel];
 
     if (hoTab == 0) {
-        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"CHỨC NĂNG", @"FEATURES", @"功能") frame:CGRectMake(x, 106, 200, 16) fontSize:11 bold:YES]];
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"GHOST MODE", @"GHOST MODE", @"幽灵模式") frame:CGRectMake(x, 104, 200, 16) fontSize:11 bold:YES]];
         NSArray<NSString *> *titles = @[
             HOLocalized(@"Chụp màn hình", @"Screenshot", @"截图"),
             HOLocalized(@"Quay màn hình", @"Screen record", @"录屏"),
             HOLocalized(@"Logout / log", @"Logout / log", @"退出 / 日志"),
             HOLocalized(@"Session / device JS", @"Session / device JS", @"会话 / 设备 JS"),
-            HOLocalized(@"Rời bài", @"Leave page", @"离开页面")
+            HOLocalized(@"Rời bài", @"Leave page", @"离开页面"),
+            HOLocalized(@"Ẩn online/status", @"Hide online/status", @"隐藏在线状态"),
+            HOLocalized(@"Chặn detect hook", @"Block hook detection", @"拦截注入检测"),
+            HOLocalized(@"Fake device/session", @"Fake device/session", @"伪造设备/会话"),
+            HOLocalized(@"Chặn clipboard/log", @"Block clipboard/log", @"拦截剪贴板/日志"),
+            HOLocalized(@"Ẩn focus/blur", @"Hide focus/blur", @"隐藏焦点变化")
         ];
         for (NSInteger index = 0; index < titles.count; index++) {
-            CGFloat y = 128 + index * 48;
-            UIView *row = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, 43)];
-            row.layer.cornerRadius = 12;
+            CGFloat y = 126 + index * 45;
+            UIView *row = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, 41)];
+            row.layer.cornerRadius = 11;
             row.backgroundColor = rowColor;
             [panel.contentView addSubview:row];
 
             BOOL rowOn = HOUnblocked((HOToggle)index);
-            UILabel *title = [self labelWithText:titles[index] frame:CGRectMake(14, 4, 190, 18) fontSize:13 bold:YES];
+            UILabel *title = [self labelWithText:titles[index] frame:CGRectMake(12, 3, 190, 18) fontSize:12 bold:YES];
             [row addSubview:title];
-            UILabel *detail = [self labelWithText:HOFeatureDetail((HOToggle)index, rowOn) frame:CGRectMake(14, 23, 190, 14) fontSize:10 bold:NO];
+            UILabel *detail = [self labelWithText:HOFeatureDetail((HOToggle)index, rowOn) frame:CGRectMake(12, 22, 190, 14) fontSize:10 bold:NO];
             detail.textColor = [self textColor];
             [row addSubview:detail];
 
-            HOSwitch *toggle = [[HOSwitch alloc] initWithFrame:CGRectMake(212, 6, 51, 31)];
+            HOSwitch *toggle = [[HOSwitch alloc] initWithFrame:CGRectMake(212, 5, 51, 31)];
             toggle.hoIndex = index;
             toggle.on = rowOn;
             toggle.onTintColor = accent;
@@ -891,13 +1489,15 @@ static void HOHookAlerts(void) {
             [toggle addTarget:self action:@selector(change:) forControlEvents:UIControlEventValueChanged];
             [row addSubview:toggle];
         }
-        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Bật tất cả", @"All on", @"全开") frame:CGRectMake(x, 378, 130, 38) action:@selector(allOn) target:self]];
-        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Tắt tất cả", @"All off", @"全关") frame:CGRectMake(x + 140, 378, 130, 38) action:@selector(allOff) target:self]];
-        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Thu thành icon", @"Minimize", @"缩小为图标") frame:CGRectMake(x, 424, 130, 38) action:@selector(minimize) target:self]];
-        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Reset zoom", @"Reset zoom", @"重置缩放") frame:CGRectMake(x + 140, 424, 130, 38) action:@selector(resetZoom) target:self]];
-        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Kéo = di chuyển · Chụm = thu phóng", @"Drag = move · Pinch = zoom", @"拖动=移动 · 捏合=缩放") frame:CGRectMake(x, 472, w, 16) fontSize:10 bold:NO]];
-        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Chỉ áp dụng trong phiên hiện tại", @"Session only", @"仅本次会话") frame:CGRectMake(x, 494, w, 16) fontSize:10 bold:NO]];
-    } else {
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Bật tất cả", @"All on", @"全开") frame:CGRectMake(x, 580, 130, 34) action:@selector(allOn) target:self]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Tắt tất cả", @"All off", @"全关") frame:CGRectMake(x + 142, 580, 130, 34) action:@selector(allOff) target:self]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Thu thành icon", @"Minimize", @"缩小为图标") frame:CGRectMake(x, 620, 130, 34) action:@selector(minimize) target:self]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Reset zoom", @"Reset zoom", @"重置缩放") frame:CGRectMake(x + 142, 620, 130, 34) action:@selector(resetZoom) target:self]];
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"AI · TỰ ĐỌC DOM VÀ LỌC BÀI", @"AI · READ DOM AND FILTER EXAMS", @"AI · 读取题目与筛选题目") frame:CGRectMake(x, 666, w, 14) fontSize:10 bold:YES]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Giải câu hỏi", @"Solve question", @"解答题目") frame:CGRectMake(x, 686, 130, 36) action:@selector(solveQuestion) target:self]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Danh sách bài", @"Exam list", @"题目列表") frame:CGRectMake(x + 142, 686, 130, 36) action:@selector(showQuestionList) target:self]];
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Nút Giải được chèn trong WebView", @"Solve button is injected in WebView", @"解题按钮已注入网页") frame:CGRectMake(x, 728, w, 14) fontSize:10 bold:NO]];
+    } else if (hoTab == 1) {
         [panel.contentView addSubview:[self labelWithText:HOLocalized(@"CÀI ĐẶT", @"SETTINGS", @"设置") frame:CGRectMake(x, 106, 200, 16) fontSize:11 bold:YES]];
 
         UIView *streamRow = [[UIView alloc] initWithFrame:CGRectMake(x, 128, w, 44)];
@@ -961,7 +1561,7 @@ static void HOHookAlerts(void) {
         ];
         for (NSInteger index = 0; index < swatches.count; index++) {
             UIButton *swatch = [UIButton buttonWithType:UIButtonTypeCustom];
-            swatch.frame = CGRectMake(x + index * 46, 380, 34, 34);
+            swatch.frame = CGRectMake(x + index * 52, 380, 34, 34);
             swatch.tag = index;
             swatch.layer.cornerRadius = 17;
             swatch.backgroundColor = swatches[index];
@@ -971,11 +1571,54 @@ static void HOHookAlerts(void) {
             [panel.contentView addSubview:swatch];
         }
 
-        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Thu thành icon", @"Minimize", @"缩小为图标") frame:CGRectMake(x, 430, w, 38) action:@selector(minimize) target:self]];
-        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"☾ Dark   ☀ Light", @"☾ Dark   ☀ Light", @"☾ 深色   ☀ 浅色") frame:CGRectMake(x, 480, w, 16) fontSize:10 bold:NO]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Thu thành icon", @"Minimize", @"缩小为图标") frame:CGRectMake(x, 500, w, 38) action:@selector(minimize) target:self]];
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"☾ Dark   ☀ Light", @"☾ Dark   ☀ Light", @"☾ 深色   ☀ 浅色") frame:CGRectMake(x, 550, w, 16) fontSize:10 bold:NO]];
+    } else {
+        NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+        NSString *appName = HOStringValue(info[@"CFBundleDisplayName"]) ?: @"Học Cùng AI";
+        NSString *bundle = HOStringValue(info[@"CFBundleIdentifier"]);
+        NSString *version = HOStringValue(info[@"CFBundleShortVersionString"]);
+        NSString *build = HOStringValue(info[@"CFBundleVersion"]);
+        NSString *device = [NSString stringWithFormat:@"%@ · iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion];
+        NSString *jailbreak = HOJailbreakDetected() ? HOLocalized(@"Có", @"Yes", @"是") : HOLocalized(@"Không", @"No", @"否");
+        NSArray<NSArray<NSString *> *> *rows = @[
+            @[HOLocalized(@"Model + iOS", @"Model + iOS", @"机型 + iOS"), device],
+            @[HOLocalized(@"UUID app", @"App UUID", @"应用 UUID"), HOFakeUUIDString()],
+            @[HOLocalized(@"Bundle / version", @"Bundle / version", @"包名 / 版本"), [NSString stringWithFormat:@"%@ · %@ (%@)", bundle, version, build]],
+            @[HOLocalized(@"Jailbreak / hook", @"Jailbreak / hook", @"越狱 / 注入"), [NSString stringWithFormat:@"%@ · dylib FENIXCHEAT", jailbreak]],
+            @[HOLocalized(@"Network / IP", @"Network / IP", @"网络 / IP"), HOLocalIP()],
+            @[HOLocalized(@"Token / session", @"Token / session", @"令牌 / 会话"), HOMaskedStoredToken()]
+        ];
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"TÀI KHOẢN", @"ACCOUNT", @"账户") frame:CGRectMake(x, 104, 200, 16) fontSize:11 bold:YES]];
+        for (NSInteger index = 0; index < rows.count; index++) {
+            CGFloat y = 126 + index * 48;
+            UIView *row = [[UIView alloc] initWithFrame:CGRectMake(x, y, w, 44)];
+            row.layer.cornerRadius = 11;
+            row.backgroundColor = rowColor;
+            [panel.contentView addSubview:row];
+            [row addSubview:[self labelWithText:rows[index][0] frame:CGRectMake(10, 3, 150, 16) fontSize:11 bold:YES]];
+            UILabel *value = [self labelWithText:rows[index][1] frame:CGRectMake(10, 21, 250, 18) fontSize:10 bold:NO];
+            value.numberOfLines = 1;
+            value.lineBreakMode = NSLineBreakByTruncatingTail;
+            [row addSubview:value];
+        }
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"CẤU HÌNH AI (OpenAI-compatible)", @"AI CONFIG (OpenAI-compatible)", @"AI 配置（兼容 OpenAI）") frame:CGRectMake(x, 430, w, 16) fontSize:11 bold:YES]];
+        UITextField *endpoint = [self textFieldWithPlaceholder:@"https://api.openai.com/v1/chat/completions" frame:CGRectMake(x, 452, w, 34) tag:HO_ENDPOINT_FIELD_TAG secure:NO];
+        endpoint.text = hoAIEndpoint;
+        [panel.contentView addSubview:endpoint];
+        UITextField *model = [self textFieldWithPlaceholder:@"gpt-4o-mini" frame:CGRectMake(x, 494, w, 34) tag:HO_MODEL_FIELD_TAG secure:NO];
+        model.text = hoAIModel;
+        [panel.contentView addSubview:model];
+        UITextField *key = [self textFieldWithPlaceholder:@"sk-..." frame:CGRectMake(x, 536, w, 34) tag:HO_KEY_FIELD_TAG secure:YES];
+        key.text = hoAIKey;
+        [panel.contentView addSubview:key];
+        [panel.contentView addSubview:[self labelWithText:[NSString stringWithFormat:@"%@ · %@", appName, bundle] frame:CGRectMake(x, 580, w, 14) fontSize:10 bold:NO]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Giải câu hỏi", @"Solve question", @"解答题目") frame:CGRectMake(x, 604, 130, 36) action:@selector(solveQuestion) target:self]];
+        [panel.contentView addSubview:[self buttonWithTitle:HOLocalized(@"Danh sách bài", @"Exam list", @"题目列表") frame:CGRectMake(x + 142, 604, 130, 36) action:@selector(showQuestionList) target:self]];
+        [panel.contentView addSubview:[self labelWithText:HOLocalized(@"Key chỉ lưu trong phiên hiện tại", @"Key is kept for this session only", @"密钥仅保存在本次会话") frame:CGRectMake(x, 650, w, 14) fontSize:10 bold:NO]];
     }
 
-    [panel.contentView addSubview:[self labelWithText:@"v6 · Anonymous" frame:CGRectMake(x, 624, w, 14) fontSize:10 bold:NO]];
+    [panel.contentView addSubview:[self labelWithText:@"v7 · FENIXCHEAT" frame:CGRectMake(x, 742, w, 14) fontSize:10 bold:NO]];
     panel.transform = CGAffineTransformMakeScale(hoMenuScale, hoMenuScale);
     return panel;
 }
@@ -1010,12 +1653,79 @@ static void HOHookAlerts(void) {
 
 + (void)showFunctions {
     hoTab = 0;
+    HOEnsureAIHandler();
+    HOInjectSolveButton();
     [self show];
 }
 
 + (void)showSettings {
     hoTab = 1;
     [self show];
+}
+
++ (void)showAccount {
+    hoTab = 2;
+    HOEnsureAIHandler();
+    [self show];
+}
+
++ (void)solveQuestion {
+    HOEnsureAIHandler();
+    HOFetchQuestionAndSolve();
+}
+
++ (void)showQuestionList {
+    HOEnsureAIHandler();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *controller = [self topViewController];
+        if (!controller) {
+            return;
+        }
+        if (hoQuestionSets.count == 0) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"FENIXCHEAT" message:HOLocalized(@"Chưa thấy API danh sách bài. Vào bài/thi để app tải danh sách rồi mở lại menu.", @"No exam list captured yet. Open an exam screen so the app loads its list, then reopen the menu.", @"尚未捕获题目列表。请先打开考试页面加载列表。") preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Đóng", @"Close", @"关闭") style:UIAlertActionStyleCancel handler:nil]];
+            [controller presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:HOLocalized(@"Chọn bài cần làm", @"Choose an exam", @"选择题目") message:[NSString stringWithFormat:@"%lu bài đã lọc", (unsigned long)hoQuestionSets.count] preferredStyle:UIAlertControllerStyleActionSheet];
+        NSInteger limit = MIN((NSInteger)hoQuestionSets.count, 12);
+        for (NSInteger index = 0; index < limit; index++) {
+            NSDictionary *entry = hoQuestionSets[(NSUInteger)index];
+            NSString *title = HOStringValue(entry[@"title"]);
+            NSString *identifier = HOStringValue(entry[@"id"]);
+            if (identifier.length > 0) {
+                title = [NSString stringWithFormat:@"%@ · %@", title, identifier];
+            }
+            [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                HOOpenQuestionSet(entry);
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Đóng", @"Close", @"关闭") style:UIAlertActionStyleCancel handler:nil]];
+        [controller presentViewController:sheet animated:YES completion:nil];
+    });
+}
+
++ (void)configChanged:(UITextField *)field {
+    NSString *text = field.text ?: @"";
+    switch (field.tag) {
+        case HO_ENDPOINT_FIELD_TAG:
+            hoAIEndpoint = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            break;
+        case HO_MODEL_FIELD_TAG:
+            hoAIModel = text.length > 0 ? text : @"gpt-4o-mini";
+            break;
+        case HO_KEY_FIELD_TAG:
+            hoAIKey = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            break;
+        default:
+            break;
+    }
+}
+
++ (void)copyAIResult {
+    if (hoAIResult.length > 0) {
+        UIPasteboard.general.string = hoAIResult;
+    }
 }
 
 + (void)toggleStreamMode {
@@ -1164,6 +1874,7 @@ static void HOHookAlerts(void) {
 @end
 
 static void HOInstallGesture(void) {
+    HOEnsureAIHandler();
     if (!hoGesture) {
         hoGestureTarget = [HOGestureTarget new];
         hoGesture = [[UITapGestureRecognizer alloc] initWithTarget:hoGestureTarget action:@selector(handleTap:)];
@@ -1182,10 +1893,13 @@ __attribute__((constructor)) static void HOEntry(void) {
     dispatch_once(&onceToken, ^{
         hoBlockObservers = [NSMutableArray array];
         hoTargetObservers = [NSMutableArray array];
+        hoQuestionSets = [NSMutableArray array];
         hoScriptControllers = [NSHashTable weakObjectsHashTable];
+        hoAIRegisteredControllers = [NSHashTable weakObjectsHashTable];
         hoHookedMethods = [NSMutableSet set];
         hoPluginOriginals = [NSMutableDictionary dictionary];
         hoLifecycleOriginals = [NSMutableDictionary dictionary];
+        hoAIHandler = [HOAIHandler new];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
             if (hoStreamMode) {
                 [HOMenu hidePanelOnly];
@@ -1193,6 +1907,8 @@ __attribute__((constructor)) static void HOEntry(void) {
         }];
         HOHookNotificationCenter();
         HOHookWebView();
+        HOHookSystem();
+        HOHookMethodChannels();
         HOHookPlugins();
         HOHookLifecycleDelegates();
         HOHookAlerts();

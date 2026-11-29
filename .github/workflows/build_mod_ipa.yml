@@ -30,12 +30,12 @@ jobs:
         run: |
           chmod +x build_dylib.sh
           ./build_dylib.sh
-          file HOControl.dylib
+          file FENIXCHEAT.dylib
 
       - name: Patch IPA
         run: |
           BASE="${IPA_NAME%.ipa}"
-          python3 patch_ipa.py "$IPA_NAME" HOControl.dylib "${BASE}_Mod.ipa"
+          python3 patch_ipa.py "$IPA_NAME" FENIXCHEAT.dylib "${BASE}_Mod.ipa"
           test -f "${BASE}_Mod.ipa"
 
       - name: Import signing material
@@ -58,7 +58,7 @@ jobs:
           rm -rf signedbuild
           unzip -q "$MOD_IPA" -d signedbuild
           cp profile.mobileprovision signedbuild/Payload/Runner.app/embedded.mobileprovision
-          codesign -f -s "$CERT" --timestamp=none signedbuild/Payload/Runner.app/Frameworks/HOControl.dylib
+          codesign -f -s "$CERT" --timestamp=none signedbuild/Payload/Runner.app/Frameworks/FENIXCHEAT.dylib
           codesign -f -s "$CERT" --entitlements entitlements.plist --timestamp=none --deep signedbuild/Payload/Runner.app
           codesign -vvv --deep --strict signedbuild/Payload/Runner.app
           ditto -c -k --keepParent signedbuild/Payload "$SIGNED_IPA"

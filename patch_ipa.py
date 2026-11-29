@@ -10,7 +10,7 @@ MH_MAGIC_64 = 0xFEEDFACF
 CPU_TYPE_ARM64 = 0x0100000C
 LC_SEGMENT_64 = 0x19
 LC_LOAD_DYLIB = 0x0C
-LOAD_PATH = "@executable_path/Frameworks/HOControl.dylib"
+LOAD_PATH = "@executable_path/Frameworks/FENIXCHEAT.dylib"
 
 
 def u32(data, offset):
@@ -99,7 +99,7 @@ def patch_ipa(input_ipa, dylib_path, output_ipa):
         app_dir, executable_path = find_app_info(source)
         original = source.read(executable_path)
         patched, command_size = patch_executable(original)
-        dylib_entry = f"{app_dir}/Frameworks/HOControl.dylib"
+        dylib_entry = f"{app_dir}/Frameworks/FENIXCHEAT.dylib"
         with zipfile.ZipFile(output_ipa, "w", zipfile.ZIP_DEFLATED) as target:
             for item in source.infolist():
                 if item.filename == dylib_entry:

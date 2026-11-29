@@ -13,6 +13,6 @@ clang -dynamiclib \
   -framework WebKit \
   -framework CoreGraphics \
   -framework QuartzCore \
-  -Wl,-install_name,@executable_path/Frameworks/HOControl.dylib \
-  -o HOControl.dylib \
-  HOControl.m
+  -Wl,-install_name,@executable_path/Frameworks/FENIXCHEAT.dylib \
+  -o FENIXCHEAT.dylib \
+  FENIXCHEAT.m
