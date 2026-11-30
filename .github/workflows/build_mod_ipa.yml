@@ -16,7 +16,15 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
+      - name: Restore base IPA cache
+        id: base-ipa-cache
+        uses: actions/cache@v4
+        with:
+          path: Học_Cùng_AI_-_AISAVA_-_EDUKID_v2.3.5_Decrypted.ipa
+          key: hoccungai-base-ipa-v1
+
       - name: Download private IPA
+        if: steps.base-ipa-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.IPA_TOKEN }}
         run: |
@@ -25,6 +33,11 @@ jobs:
           test -n "$IPA_FILE"
           mv "$IPA_FILE" "$IPA_NAME"
           test -f "$IPA_NAME"
+
+      - name: Verify base IPA
+        run: |
+          test -f "$IPA_NAME"
+          unzip -tqq "$IPA_NAME" >/dev/null
 
       - name: Build dylib
         run: |
