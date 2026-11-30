@@ -2319,7 +2319,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         [sheet addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Đóng", @"Close", @"关闭") style:UIAlertActionStyleCancel handler:nil]];
         if (sheet.popoverPresentationController) {
             sheet.popoverPresentationController.sourceView = controller.view;
-            sheet.popoverPresentationController.sourceRect = CGRectMake(controller.view.bounds.midX, controller.view.bounds.midY, 1.0, 1.0);
+            sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(controller.view.bounds), CGRectGetMidY(controller.view.bounds), 1.0, 1.0);
             sheet.popoverPresentationController.permittedArrowDirections = 0;
         }
         [controller presentViewController:sheet animated:YES completion:nil];
@@ -2457,7 +2457,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
     if (sheet.popoverPresentationController) {
         sheet.popoverPresentationController.sourceView = controller.view;
-        sheet.popoverPresentationController.sourceRect = CGRectMake(controller.view.bounds.midX, controller.view.bounds.midY, 1.0, 1.0);
+        sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(controller.view.bounds), CGRectGetMidY(controller.view.bounds), 1.0, 1.0);
         sheet.popoverPresentationController.permittedArrowDirections = 0;
     }
     [controller presentViewController:sheet animated:YES completion:nil];
