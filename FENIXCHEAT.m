@@ -17,10 +17,10 @@
 #define HO_ENDPOINT_FIELD_TAG 981376
 #define HO_MODEL_FIELD_TAG 981377
 #define HO_KEY_FIELD_TAG 981378
-#define HO_PANEL_WIDTH 520.0
-#define HO_PANEL_HEIGHT 360.0
+#define HO_PANEL_WIDTH 400.0
+#define HO_PANEL_HEIGHT 700.0
 #define HO_MIN_SCALE 0.55
-#define HO_DEFAULT_SCALE 0.74
+#define HO_DEFAULT_SCALE 1.0
 #define HO_STATUS_LABEL_TAG 981379
 #define HO_ICON_SIZE 56.0
 
@@ -82,10 +82,16 @@ static NSString *const HOIconImageURL = @"https://imgs.search.brave.com/Gll420Me
 + (void)toggleTile:(HOTile *)sender;
 + (HOTile *)tileWithTitle:(NSString *)title index:(NSInteger)index frame:(CGRect)frame;
 + (void)switchTab:(NSInteger)tab;
++ (void)switchTabButton:(UIButton *)button;
 + (void)toggleAllParent;
 + (void)expandFunctions;
 + (void)expandAI;
++ (void)expandGroupButton:(UIButton *)button;
 + (void)openAIConfig;
++ (void)languageTapped;
++ (void)buildFeaturePageInView:(UIScrollView *)view accent:(UIColor *)accent off:(UIColor *)off card:(UIColor *)card group:(NSInteger)group;
++ (void)buildSettingsPageInView:(UIScrollView *)view accent:(UIColor *)accent card:(UIColor *)card;
++ (void)buildAccountPageInView:(UIScrollView *)view accent:(UIColor *)accent card:(UIColor *)card;
 + (void)allOn;
 + (void)allOff;
 @end
@@ -157,7 +163,7 @@ static NSString *hoFakeUUID;
 static BOOL hoAIbusy = NO;
 static BOOL hoSolveButtonInjected = NO;
 static BOOL hoCaptureHidden = NO;
-static NSInteger hoExpandedGroup = 0;
+static NSInteger hoExpandedGroup = 1;
 
 static NSString *const HOAIEndpointKey = @"fenix.ai.endpoint";
 static NSString *const HOAIModelKey = @"fenix.ai.model";
@@ -175,6 +181,43 @@ static NSString *HOLocalized(NSString *vietnamese, NSString *english, NSString *
         return chinese;
     }
     return vietnamese;
+}
+
+static NSString *HOFeatureTitle(HOToggle toggle) {
+    switch (toggle) {
+        case HOToggleScreenshot:
+            return HOLocalized(@"Chụp màn hình", @"Screenshot", @"截图");
+        case HOToggleRecord:
+            return HOLocalized(@"Quay màn hình", @"Screen record", @"录屏");
+        case HOToggleLogout:
+            return HOLocalized(@"Nhật ký hoạt động", @"Activity log", @"活动日志");
+        case HOToggleSessionJS:
+            return HOLocalized(@"JavaScript", @"JavaScript", @"JavaScript");
+        case HOToggleLockWarning:
+            return HOLocalized(@"Rời bài", @"Leave page", @"离开页面");
+        case HOToggleOnlineStatus:
+            return HOLocalized(@"Trực tuyến", @"Online status", @"在线状态");
+        case HOToggleDetectHook:
+            return HOLocalized(@"Hook hệ thống", @"System hook", @"系统 Hook");
+        case HOToggleFakeDevice:
+            return HOLocalized(@"Nhà phát triển", @"Developer", @"开发者");
+        case HOToggleClipboardLog:
+            return HOLocalized(@"Clipboard", @"Clipboard", @"剪贴板");
+        case HOToggleFocusBlur:
+            return HOLocalized(@"Chế độ tập trung", @"Focus mode", @"专注模式");
+        default:
+            return @"";
+    }
+}
+
+static NSArray<NSNumber *> *HOFeatureIndicesForGroup(NSInteger group) {
+    if (group == 0) {
+        return @[@(HOToggleScreenshot), @(HOToggleRecord), @(HOToggleLogout), @(HOToggleSessionJS)];
+    }
+    if (group == 1) {
+        return @[@(HOToggleLockWarning), @(HOToggleOnlineStatus), @(HOToggleDetectHook), @(HOToggleFocusBlur)];
+    }
+    return @[@(HOToggleFakeDevice), @(HOToggleClipboardLog)];
 }
 
 static void HOLoadAIConfig(void) {
@@ -197,8 +240,8 @@ static void HOSaveAIConfig(void) {
 
 static UIColor *HOAccentColor(void) {
     NSArray<UIColor *> *colors = @[
+        [UIColor colorWithRed:240.0 / 255.0 green:68.0 / 255.0 blue:29.0 / 255.0 alpha:1],
         [UIColor colorWithRed:0.18 green:0.78 blue:0.95 alpha:1],
-        [UIColor colorWithRed:1.0 green:0.32 blue:0.36 alpha:1],
         [UIColor colorWithRed:0.66 green:0.42 blue:0.98 alpha:1],
         [UIColor colorWithRed:0.30 green:0.86 blue:0.52 alpha:1],
         [UIColor colorWithRed:1.0 green:0.70 blue:0.22 alpha:1]
@@ -1435,7 +1478,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 }
 
 + (UIColor *)textColor {
-    return hoTheme == 0 ? UIColor.whiteColor : [UIColor colorWithWhite:0.08 alpha:1.0];
+    return hoTheme == 0 ? [UIColor colorWithRed:243.0 / 255.0 green:243.0 / 255.0 blue:245.0 / 255.0 alpha:1.0] : [UIColor colorWithWhite:0.08 alpha:1.0];
 }
 
 + (UILabel *)labelWithText:(NSString *)text frame:(CGRect)frame fontSize:(CGFloat)size bold:(BOOL)bold {
@@ -1489,8 +1532,8 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     tile.backgroundColor = on ? accent : off;
     [tile setTitle:title forState:UIControlStateNormal];
     [tile setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    tile.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-    tile.titleLabel.numberOfLines = 1;
+    tile.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    tile.titleLabel.numberOfLines = 2;
     tile.accessibilityLabel = title;
     [tile addTarget:self action:@selector(toggleTile:) forControlEvents:UIControlEventTouchUpInside];
     return tile;
@@ -1498,18 +1541,22 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 
 + (UIView *)buildPanel {
     UIColor *accent = HOAccentColor();
-    UIColor *rowColor = hoTheme == 0 ? [UIColor colorWithWhite:1.0 alpha:0.06] : [UIColor colorWithWhite:0.0 alpha:0.05];
-    UIColor *off = hoTheme == 0 ? [UIColor colorWithWhite:0.22 alpha:1.0] : [UIColor colorWithWhite:0.82 alpha:1.0];
-    UIBlurEffect *effect = [UIBlurEffect effectWithStyle:hoTheme == 0 ? UIBlurEffectStyleDark : UIBlurEffectStyleLight];
-    UIVisualEffectView *panel = [[UIVisualEffectView alloc] initWithEffect:effect];
-    panel.frame = CGRectMake(0, 0, HO_PANEL_WIDTH, HO_PANEL_HEIGHT);
-    panel.layer.cornerRadius = 20;
-    panel.layer.borderWidth = 0.5;
-    panel.layer.borderColor = hoTheme == 0 ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor : [UIColor colorWithWhite:0.0 alpha:0.12].CGColor;
-    panel.clipsToBounds = YES;
-    panel.contentView.backgroundColor = hoTheme == 0 ? [UIColor colorWithWhite:0 alpha:0.28] : [UIColor colorWithWhite:1.0 alpha:0.35];
+    UIColor *card = hoTheme == 0 ? [UIColor colorWithRed:32.0 / 255.0 green:35.0 / 255.0 blue:45.0 / 255.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.72];
+    UIColor *sidebarColor = hoTheme == 0 ? [UIColor colorWithRed:13.0 / 255.0 green:13.0 / 255.0 blue:24.0 / 255.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.86];
+    UIColor *background = hoTheme == 0 ? [UIColor colorWithRed:11.0 / 255.0 green:11.0 / 255.0 blue:20.0 / 255.0 alpha:1.0] : [UIColor colorWithWhite:1.0 alpha:0.92];
+    UIColor *off = hoTheme == 0 ? [UIColor colorWithWhite:0.18 alpha:1.0] : [UIColor colorWithWhite:0.82 alpha:1.0];
+    CGFloat width = MIN(HO_PANEL_WIDTH, UIScreen.mainScreen.bounds.size.width - 24.0);
+    CGFloat height = MIN(HO_PANEL_HEIGHT, UIScreen.mainScreen.bounds.size.height - 40.0);
 
-    UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, HO_PANEL_WIDTH, 3)];
+    UIVisualEffectView *panel = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:hoTheme == 0 ? UIBlurEffectStyleDark : UIBlurEffectStyleLight]];
+    panel.frame = CGRectMake(0, 0, width, height);
+    panel.layer.cornerRadius = 16;
+    panel.layer.borderWidth = 0.5;
+    panel.layer.borderColor = hoTheme == 0 ? [UIColor colorWithWhite:1.0 alpha:0.14].CGColor : [UIColor colorWithWhite:0.0 alpha:0.12].CGColor;
+    panel.clipsToBounds = YES;
+    panel.contentView.backgroundColor = background;
+
+    UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 3)];
     accentBar.backgroundColor = accent;
     [panel.contentView addSubview:accentBar];
 
@@ -1521,187 +1568,250 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     pinch.cancelsTouchesInView = NO;
     [panel addGestureRecognizer:pinch];
 
-    [panel.contentView addSubview:[self labelWithText:@"FENIXCHEAT" frame:CGRectMake(18, 9, 180, 24) fontSize:16 bold:YES]];
-    UIButton *closeButton = [self buttonWithTitle:@"X" frame:CGRectMake(472, 10, 30, 28) action:@selector(closePanel) target:self];
-    [panel.contentView addSubview:closeButton];
-    UIButton *exitButton = [self buttonWithTitle:@"×" frame:CGRectMake(430, 10, 36, 28) action:@selector(close) target:self];
-    [panel.contentView addSubview:exitButton];
+    UIView *sidebar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 110, height)];
+    sidebar.backgroundColor = sidebarColor;
+    [panel.contentView addSubview:sidebar];
 
-    NSArray<NSString *> *tabTitles = @[HOLocalized(@"CHỨC NĂNG", @"FUNCTIONS", @"功能"), HOLocalized(@"CÀI ĐẶT", @"SETTINGS", @"设置"), HOLocalized(@"TÀI KHOẢN", @"ACCOUNT", @"账户")];
-    NSArray<NSString *> *tabActions = @[@"showFunctions", @"showSettings", @"showAccount"];
+    NSArray<NSString *> *tabTitles = @[@"Aimbot", @"Hiển thị", @"Khác", @"CÀI ĐẶT", @"Tài khoản"];
+    NSArray<NSString *> *tabIcons = @[@"◎", @"◉", @"✦", @"⚙", @"◎"];
     for (NSInteger index = 0; index < tabTitles.count; index++) {
-        UIButton *tab = [self buttonWithTitle:tabTitles[index] frame:CGRectMake(18 + index * 126, 44, 118, 30) action:NSSelectorFromString(tabActions[index]) target:self];
-        tab.titleLabel.font = [UIFont boldSystemFontOfSize:11];
-        tab.backgroundColor = hoTab == index ? [accent colorWithAlphaComponent:0.34] : rowColor;
-        [panel.contentView addSubview:tab];
+        UIButton *tab = [self buttonWithTitle:[NSString stringWithFormat:@"%@  %@", tabIcons[index], tabTitles[index]] frame:CGRectMake(6, 78 + index * 58, 98, 50) action:@selector(switchTabButton:) target:self];
+        tab.tag = index;
+        tab.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        tab.titleLabel.numberOfLines = 2;
+        tab.layer.cornerRadius = 10;
+        tab.backgroundColor = hoTab == index ? [accent colorWithAlphaComponent:0.82] : [UIColor clearColor];
+        [tab setTitleColor:hoTab == index ? UIColor.whiteColor : [self textColor] forState:UIControlStateNormal];
+        [sidebar addSubview:tab];
     }
 
-    if (hoTab == 0) {
-        BOOL anyOn = NO;
-        for (NSInteger index = 0; index < HOToggleCount; index++) {
-            if (HOUnblocked((HOToggle)index)) {
-                anyOn = YES;
-                break;
-            }
-        }
-        UIButton *funcParent = [self buttonWithTitle:HOLocalized(@"CHỨC NĂNG", @"FUNCTIONS", @"功能") frame:CGRectMake(34, 86, 86, 76) action:@selector(toggleAllParent) target:self];
-        funcParent.layer.cornerRadius = 16;
-        funcParent.backgroundColor = anyOn ? accent : off;
-        funcParent.titleLabel.font = [UIFont boldSystemFontOfSize:10];
-        funcParent.titleLabel.numberOfLines = 2;
-        [funcParent setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [panel.contentView addSubview:funcParent];
-        UIButton *funcArrow = [self buttonWithTitle:@"▾" frame:CGRectMake(106, 136, 26, 26) action:@selector(expandFunctions) target:self];
-        funcArrow.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-        funcArrow.backgroundColor = hoExpandedGroup == 1 ? accent : rowColor;
-        [funcArrow setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [panel.contentView addSubview:funcArrow];
-        UIButton *aiParent = [self buttonWithTitle:@"AI" frame:CGRectMake(146, 86, 86, 76) action:@selector(openAIConfig) target:self];
-        aiParent.layer.cornerRadius = 16;
-        aiParent.backgroundColor = (hoAIEndpoint.length > 0 && hoAIKey.length > 0) ? accent : off;
-        aiParent.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-        [aiParent setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [panel.contentView addSubview:aiParent];
-        UIButton *aiArrow = [self buttonWithTitle:@"▾" frame:CGRectMake(218, 136, 26, 26) action:@selector(expandAI) target:self];
-        aiArrow.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-        aiArrow.backgroundColor = hoExpandedGroup == 2 ? accent : rowColor;
-        [aiArrow setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [panel.contentView addSubview:aiArrow];
-        UIButton *minButton = [self buttonWithTitle:@"Min" frame:CGRectMake(302, 108, 88, 32) action:@selector(minimize) target:self];
-        minButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-        [panel.contentView addSubview:minButton];
-        UIButton *zoomButton = [self buttonWithTitle:@"Zoom" frame:CGRectMake(400, 108, 88, 32) action:@selector(resetZoom) target:self];
-        zoomButton.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-        [panel.contentView addSubview:zoomButton];
-        if (hoExpandedGroup == 1) {
-            NSArray<NSString *> *titles = @[@"CHP", @"QUAY", @"LOG", @"JS", @"RỜI", @"ONL", @"HOOK", @"DEV", @"CLIP", @"FOCUS"];
-            for (NSInteger index = 0; index < titles.count; index++) {
-                NSInteger column = index % 5;
-                NSInteger row = index / 5;
-                [panel.contentView addSubview:[self tileWithTitle:titles[index] index:index frame:CGRectMake(34 + column * 94, 174 + row * 68, 78, 60)]];
-            }
-        } else if (hoExpandedGroup == 2) {
-            NSArray<NSString *> *titles = @[@"Giải", @"Bài", @"Copy", @"Lịch sử", @"Cấu hình"];
-            NSArray<NSString *> *selectors = @[@"solveQuestion", @"showQuestionList", @"copyAIResult", @"showAIHistory", @"showAccount"];
-            for (NSInteger index = 0; index < titles.count; index++) {
-                UIButton *tile = [self buttonWithTitle:titles[index] frame:CGRectMake(34 + index * 94, 174, 78, 60) action:NSSelectorFromString(selectors[index]) target:self];
-                tile.layer.cornerRadius = 14;
-                tile.backgroundColor = off;
-                tile.titleLabel.font = [UIFont boldSystemFontOfSize:10];
-                tile.titleLabel.numberOfLines = 1;
-                [tile setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-                [panel.contentView addSubview:tile];
-            }
-        }
-    } else if (hoTab == 1) {
-        NSArray<NSString *> *titles = @[@"STREAM", @"DARK", @"LIGHT", @"MIN"];
-        NSArray<NSString *> *selectors = @[@"toggleStreamMode", @"useDarkTheme", @"useLightTheme", @"minimize"];
-        BOOL tileOn[4] = {hoStreamMode, hoTheme == 0, hoTheme == 1, NO};
-        for (NSInteger index = 0; index < titles.count; index++) {
-            UIButton *tile = [self buttonWithTitle:titles[index] frame:CGRectMake(33 + index * 94, 86, 78, 78) action:NSSelectorFromString(selectors[index]) target:self];
-            tile.titleLabel.font = [UIFont boldSystemFontOfSize:11];
-            tile.layer.cornerRadius = 14;
-            tile.backgroundColor = tileOn[index] ? accent : (hoTheme == 0 ? [UIColor colorWithWhite:0.22 alpha:1] : [UIColor colorWithWhite:0.82 alpha:1]);
-            [tile setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-            [panel.contentView addSubview:tile];
-        }
-        NSArray<UIColor *> *swatches = @[
-            [UIColor colorWithRed:0.18 green:0.78 blue:0.95 alpha:1],
-            [UIColor colorWithRed:1.0 green:0.32 blue:0.36 alpha:1],
-            [UIColor colorWithRed:0.66 green:0.42 blue:0.98 alpha:1],
-            [UIColor colorWithRed:0.30 green:0.86 blue:0.52 alpha:1],
-            [UIColor colorWithRed:1.0 green:0.70 blue:0.22 alpha:1]
-        ];
-        for (NSInteger index = 0; index < swatches.count; index++) {
-            UIButton *swatch = [UIButton buttonWithType:UIButtonTypeCustom];
-            swatch.frame = CGRectMake(33 + index * 52, 180, 38, 38);
-            swatch.tag = index;
-            swatch.layer.cornerRadius = 19;
-            swatch.backgroundColor = swatches[index];
-            swatch.layer.borderWidth = index == hoAccentColorIndex ? 3.0 : 0.5;
-            swatch.layer.borderColor = index == hoAccentColorIndex ? [self textColor].CGColor : UIColor.clearColor.CGColor;
-            [swatch addTarget:self action:@selector(selectColor:) forControlEvents:UIControlEventTouchUpInside];
-            [panel.contentView addSubview:swatch];
-        }
-        [panel.contentView addSubview:[self labelWithText:@"ALPHA" frame:CGRectMake(33, 228, 60, 16) fontSize:10 bold:YES]];
-        UISlider *alphaSlider = [[UISlider alloc] initWithFrame:CGRectMake(95, 228, 180, 24)];
-        alphaSlider.minimumValue = 0.0;
-        alphaSlider.maximumValue = 1.0;
-        alphaSlider.value = hoMenuAlpha;
-        alphaSlider.tintColor = accent;
-        [alphaSlider addTarget:self action:@selector(alphaChanged:) forControlEvents:UIControlEventValueChanged];
-        [panel.contentView addSubview:alphaSlider];
-        [panel.contentView addSubview:[self labelWithText:@"SIZE" frame:CGRectMake(287, 228, 60, 16) fontSize:10 bold:YES]];
-        UISlider *sizeSlider = [[UISlider alloc] initWithFrame:CGRectMake(345, 228, 150, 24)];
-        sizeSlider.minimumValue = HO_MIN_SCALE;
-        sizeSlider.maximumValue = 1.0;
-        sizeSlider.value = hoMenuScale;
-        sizeSlider.tintColor = accent;
-        [sizeSlider addTarget:self action:@selector(sizeChanged:) forControlEvents:UIControlEventValueChanged];
-        [panel.contentView addSubview:sizeSlider];
-        UISegmentedControl *language = [[UISegmentedControl alloc] initWithItems:@[@"VI", @"EN", @"ZH"]];
-        language.frame = CGRectMake(33, 268, 220, 30);
-        language.selectedSegmentIndex = hoLanguage;
-        language.tintColor = accent;
-        if (@available(iOS 13.0, *)) {
-            language.selectedSegmentTintColor = accent;
-        }
-        [language addTarget:self action:@selector(languageChanged:) forControlEvents:UIControlEventValueChanged];
-        [panel.contentView addSubview:language];
-        [panel.contentView addSubview:[self buttonWithTitle:@"RESET" frame:CGRectMake(267, 268, 104, 30) action:@selector(resetZoom) target:self]];
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(110, 0, width - 110, height)];
+    scroll.showsVerticalScrollIndicator = NO;
+    scroll.contentSize = CGSizeMake(width - 110, height + 260);
+    [panel.contentView addSubview:scroll];
+
+    NSInteger safeTab = MIN(MAX(hoTab, 0), 4);
+    UILabel *headerIcon = [self labelWithText:tabIcons[safeTab] frame:CGRectMake(12, 12, 30, 30) fontSize:22 bold:YES];
+    headerIcon.textColor = accent;
+    [scroll addSubview:headerIcon];
+    [scroll addSubview:[self labelWithText:tabTitles[safeTab] frame:CGRectMake(48, 16, 170, 28) fontSize:20 bold:YES]];
+    SEL themeAction = hoTheme == 0 ? @selector(useLightTheme) : @selector(useDarkTheme);
+    UIButton *themeButton = [self buttonWithTitle:hoTheme == 0 ? @"☾" : @"☀" frame:CGRectMake(width - 110 - 78, 14, 30, 28) action:themeAction target:self];
+    themeButton.titleLabel.font = [UIFont systemFontOfSize:18];
+    [scroll addSubview:themeButton];
+    UIButton *closeButton = [self buttonWithTitle:@"×" frame:CGRectMake(width - 110 - 40, 14, 30, 28) action:@selector(close) target:self];
+    closeButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
+    [scroll addSubview:closeButton];
+
+    if (hoTab <= 2) {
+        [self buildFeaturePageInView:scroll accent:accent off:off card:card group:hoTab];
+    } else if (hoTab == 3) {
+        [self buildSettingsPageInView:scroll accent:accent card:card];
     } else {
-        NSDictionary *info = NSBundle.mainBundle.infoDictionary;
-        NSString *bundle = HOStringValue(info[@"CFBundleIdentifier"]);
-        NSString *version = HOStringValue(info[@"CFBundleShortVersionString"]);
-        NSString *build = HOStringValue(info[@"CFBundleVersion"]);
-        NSString *device = [NSString stringWithFormat:@"%@ · iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion];
-        NSString *jailbreak = HOJailbreakDetected() ? @"YES" : @"NO";
-        NSArray<NSArray<NSString *> *> *cards = @[
-            @[@"DEVICE", device],
-            @[@"UUID", HOFakeUUIDString()],
-            @[@"APP", [NSString stringWithFormat:@"%@ %@(%@)", bundle, version, build]],
-            @[@"HOOK", [NSString stringWithFormat:@"%@ · FENIX", jailbreak]],
-            @[@"IP", HOLocalIP()],
-            @[@"TOKEN", HOMaskedStoredToken()]
-        ];
-        for (NSInteger index = 0; index < cards.count; index++) {
-            NSInteger column = index % 3;
-            NSInteger row = index / 3;
-            UIView *card = [[UIView alloc] initWithFrame:CGRectMake(27 + column * 166, 84 + row * 66, 154, 58)];
-            card.layer.cornerRadius = 11;
-            card.backgroundColor = rowColor;
-            [panel.contentView addSubview:card];
-            [card addSubview:[self labelWithText:cards[index][0] frame:CGRectMake(9, 4, 136, 14) fontSize:10 bold:YES]];
-            UILabel *value = [self labelWithText:cards[index][1] frame:CGRectMake(9, 23, 136, 28) fontSize:11 bold:NO];
-            value.numberOfLines = 2;
-            value.lineBreakMode = NSLineBreakByTruncatingMiddle;
-            [card addSubview:value];
-        }
-        UITextField *endpoint = [self textFieldWithPlaceholder:@"API endpoint" frame:CGRectMake(27, 216, 466, 30) tag:HO_ENDPOINT_FIELD_TAG secure:NO];
-        endpoint.text = hoAIEndpoint;
-        [panel.contentView addSubview:endpoint];
-        UITextField *model = [self textFieldWithPlaceholder:@"Model" frame:CGRectMake(27, 252, 226, 30) tag:HO_MODEL_FIELD_TAG secure:NO];
-        model.text = hoAIModel;
-        [panel.contentView addSubview:model];
-        UITextField *key = [self textFieldWithPlaceholder:@"Key" frame:CGRectMake(267, 252, 226, 30) tag:HO_KEY_FIELD_TAG secure:YES];
-        key.text = hoAIKey;
-        [panel.contentView addSubview:key];
-        NSArray<NSString *> *actions = @[@"Giải", @"Bài", @"Min", @"Zoom"];
-        NSArray<NSString *> *selectors = @[@"solveQuestion", @"showQuestionList", @"minimize", @"resetZoom"];
-        for (NSInteger index = 0; index < actions.count; index++) {
-            UIButton *button = [self buttonWithTitle:actions[index] frame:CGRectMake(40 + index * 110, 288, 104, 34) action:NSSelectorFromString(selectors[index]) target:self];
-            button.titleLabel.font = [UIFont boldSystemFontOfSize:12];
-            [panel.contentView addSubview:button];
-        }
+        [self buildAccountPageInView:scroll accent:accent card:card];
     }
 
-    UIButton *hideButton = [self buttonWithTitle:@"HIDE MENU" frame:CGRectMake(414, 332, 92, 24) action:@selector(hideAll) target:self];
+    UIButton *hideButton = [self buttonWithTitle:@"HIDE MENU" frame:CGRectMake(width - 100, height - 34, 88, 24) action:@selector(hideAll) target:self];
     hideButton.titleLabel.font = [UIFont boldSystemFontOfSize:9];
     hideButton.layer.cornerRadius = 8;
     [panel.contentView addSubview:hideButton];
-    [panel.contentView addSubview:[self labelWithText:@"v8 · FENIXCHEAT" frame:CGRectMake(18, 338, 180, 14) fontSize:10 bold:NO]];
+    [panel.contentView addSubview:[self labelWithText:@"v8 · FENIXCHEAT" frame:CGRectMake(10, height - 30, 140, 14) fontSize:9 bold:NO]];
     panel.transform = CGAffineTransformMakeScale(hoMenuScale, hoMenuScale);
     return panel;
+}
+
++ (void)buildFeaturePageInView:(UIScrollView *)view accent:(UIColor *)accent off:(UIColor *)off card:(UIColor *)card group:(NSInteger)group {
+    CGFloat x = 10;
+    CGFloat fullWidth = view.bounds.size.width - 20;
+    BOOL anyOn = NO;
+    for (NSInteger index = 0; index < HOToggleCount; index++) {
+        if (HOUnblocked((HOToggle)index)) {
+            anyOn = YES;
+            break;
+        }
+    }
+    UIButton *parent = [self buttonWithTitle:HOLocalized(@"CHỨC NĂNG", @"FUNCTIONS", @"功能") frame:CGRectMake(x, 0, fullWidth, 64) action:@selector(toggleAllParent) target:self];
+    parent.layer.cornerRadius = 12;
+    parent.backgroundColor = anyOn ? accent : off;
+    parent.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [parent setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [view addSubview:parent];
+
+    UIButton *arrow = [self buttonWithTitle:@"▾" frame:CGRectMake(x + fullWidth - 42, 72, 36, 28) action:@selector(expandGroupButton:) target:self];
+    arrow.tag = group + 1;
+    arrow.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    arrow.backgroundColor = hoExpandedGroup == group + 1 ? accent : card;
+    [arrow setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [view addSubview:arrow];
+
+    if (hoExpandedGroup == group + 1) {
+        NSArray<NSNumber *> *indices = HOFeatureIndicesForGroup(group);
+        CGFloat tileWidth = (fullWidth - 8) / 2;
+        for (NSInteger index = 0; index < indices.count; index++) {
+            NSInteger column = index % 2;
+            NSInteger row = index / 2;
+            HOToggle toggle = (HOToggle)indices[index].integerValue;
+            [view addSubview:[self tileWithTitle:HOFeatureTitle(toggle) index:toggle frame:CGRectMake(x + column * (tileWidth + 8), 108 + row * 88, tileWidth, 76)]];
+        }
+    }
+
+    if (group == 2) {
+        UIButton *aiParent = [self buttonWithTitle:@"AI" frame:CGRectMake(x, 300, fullWidth, 64) action:@selector(openAIConfig) target:self];
+        aiParent.layer.cornerRadius = 12;
+        aiParent.backgroundColor = (hoAIEndpoint.length > 0 && hoAIKey.length > 0) ? accent : off;
+        aiParent.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+        [aiParent setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [view addSubview:aiParent];
+        UIButton *aiArrow = [self buttonWithTitle:@"▾" frame:CGRectMake(x + fullWidth - 42, 372, 36, 28) action:@selector(expandGroupButton:) target:self];
+        aiArrow.tag = 4;
+        aiArrow.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+        aiArrow.backgroundColor = hoExpandedGroup == 4 ? accent : card;
+        [aiArrow setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [view addSubview:aiArrow];
+        if (hoExpandedGroup == 4) {
+            NSArray<NSString *> *titles = @[@"Giải câu hỏi", @"Danh sách bài", @"Copy kết quả", @"Lịch sử giải", @"Cấu hình AI"];
+            NSArray<NSString *> *selectors = @[@"solveQuestion", @"showQuestionList", @"copyAIResult", @"showAIHistory", @"showAccount"];
+            CGFloat tileWidth = (fullWidth - 8) / 2;
+            for (NSInteger index = 0; index < titles.count; index++) {
+                UIButton *tile = [self buttonWithTitle:titles[index] frame:CGRectMake(x + (index % 2) * (tileWidth + 8), 408 + (index / 2) * 88, tileWidth, 76) action:NSSelectorFromString(selectors[index]) target:self];
+                tile.layer.cornerRadius = 12;
+                tile.backgroundColor = card;
+                tile.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+                tile.titleLabel.numberOfLines = 2;
+                [tile setTitleColor:[self textColor] forState:UIControlStateNormal];
+                [view addSubview:tile];
+            }
+        }
+        [view addSubview:[self buttonWithTitle:@"Min" frame:CGRectMake(x, 700, (fullWidth - 8) / 2, 42) action:@selector(minimize) target:self]];
+        [view addSubview:[self buttonWithTitle:@"Zoom" frame:CGRectMake(x + (fullWidth - 8) / 2 + 8, 700, (fullWidth - 8) / 2, 42) action:@selector(resetZoom) target:self]];
+    }
+}
+
++ (void)buildSettingsPageInView:(UIScrollView *)view accent:(UIColor *)accent card:(UIColor *)card {
+    CGFloat x = 10;
+    CGFloat fullWidth = view.bounds.size.width - 20;
+
+    UIView *stream = [[UIView alloc] initWithFrame:CGRectMake(x, 0, fullWidth, 64)];
+    stream.layer.cornerRadius = 12;
+    stream.backgroundColor = card;
+    UILabel *streamIcon = [self labelWithText:@"▣" frame:CGRectMake(10, 16, 28, 28) fontSize:22 bold:NO];
+    streamIcon.textColor = accent;
+    [stream addSubview:streamIcon];
+    [stream addSubview:[self labelWithText:@"Chế độ Stream" frame:CGRectMake(44, 8, 150, 24) fontSize:15 bold:YES]];
+    UISwitch *streamSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(fullWidth - 58, 16, 49, 31)];
+    streamSwitch.on = hoStreamMode;
+    streamSwitch.onTintColor = accent;
+    [streamSwitch addTarget:self action:@selector(toggleStreamMode) forControlEvents:UIControlEventValueChanged];
+    [stream addSubview:streamSwitch];
+    [view addSubview:stream];
+
+    UIView *colorRow = [[UIView alloc] initWithFrame:CGRectMake(x, 76, fullWidth, 76)];
+    colorRow.layer.cornerRadius = 12;
+    colorRow.backgroundColor = card;
+    [colorRow addSubview:[self labelWithText:@"Màu nhấn" frame:CGRectMake(12, 8, 180, 22) fontSize:15 bold:YES]];
+    NSArray<UIColor *> *swatches = @[
+        [UIColor colorWithRed:240.0 / 255.0 green:68.0 / 255.0 blue:29.0 / 255.0 alpha:1],
+        [UIColor colorWithRed:0.18 green:0.78 blue:0.95 alpha:1],
+        [UIColor colorWithRed:0.66 green:0.42 blue:0.98 alpha:1],
+        [UIColor colorWithRed:0.30 green:0.86 blue:0.52 alpha:1],
+        [UIColor colorWithRed:1.0 green:0.70 blue:0.22 alpha:1]
+    ];
+    for (NSInteger index = 0; index < swatches.count; index++) {
+        UIButton *swatch = [UIButton buttonWithType:UIButtonTypeCustom];
+        swatch.frame = CGRectMake(12 + index * 48, 38, 34, 26);
+        swatch.tag = index;
+        swatch.layer.cornerRadius = 13;
+        swatch.backgroundColor = swatches[index];
+        swatch.layer.borderWidth = index == hoAccentColorIndex ? 3.0 : 0.5;
+        swatch.layer.borderColor = index == hoAccentColorIndex ? [self textColor].CGColor : UIColor.clearColor.CGColor;
+        [swatch addTarget:self action:@selector(selectColor:) forControlEvents:UIControlEventTouchUpInside];
+        [colorRow addSubview:swatch];
+    }
+    [view addSubview:colorRow];
+
+    UIView *alphaRow = [[UIView alloc] initWithFrame:CGRectMake(x, 164, fullWidth, 82)];
+    alphaRow.layer.cornerRadius = 12;
+    alphaRow.backgroundColor = card;
+    [alphaRow addSubview:[self labelWithText:@"Độ trong suốt menu" frame:CGRectMake(12, 8, 180, 22) fontSize:15 bold:YES]];
+    UILabel *alphaValue = [self labelWithText:[NSString stringWithFormat:@"%.2f", hoMenuAlpha] frame:CGRectMake(fullWidth - 74, 8, 62, 22) fontSize:13 bold:YES];
+    alphaValue.tag = HO_ALPHA_LABEL_TAG;
+    [alphaRow addSubview:alphaValue];
+    UISlider *alphaSlider = [[UISlider alloc] initWithFrame:CGRectMake(12, 42, fullWidth - 24, 24)];
+    alphaSlider.minimumValue = 0.0;
+    alphaSlider.maximumValue = 1.0;
+    alphaSlider.value = hoMenuAlpha;
+    alphaSlider.tintColor = accent;
+    [alphaSlider addTarget:self action:@selector(alphaChanged:) forControlEvents:UIControlEventValueChanged];
+    [alphaRow addSubview:alphaSlider];
+    [view addSubview:alphaRow];
+
+    UIView *languageRow = [[UIView alloc] initWithFrame:CGRectMake(x, 258, fullWidth, 64)];
+    languageRow.layer.cornerRadius = 12;
+    languageRow.backgroundColor = card;
+    [languageRow addSubview:[self labelWithText:@"Ngôn ngữ" frame:CGRectMake(12, 20, 120, 24) fontSize:15 bold:YES]];
+    NSString *languageTitle = hoLanguage == 1 ? @"English ▾" : hoLanguage == 2 ? @"Tiếng Trung ▾" : @"Tiếng Việt ▾";
+    UIButton *languageButton = [self buttonWithTitle:languageTitle frame:CGRectMake(fullWidth - 150, 14, 138, 36) action:@selector(languageTapped) target:self];
+    languageButton.titleLabel.font = [UIFont systemFontOfSize:13];
+    [languageRow addSubview:languageButton];
+    [view addSubview:languageRow];
+
+    UIView *themeRow = [[UIView alloc] initWithFrame:CGRectMake(x, 334, fullWidth, 64)];
+    themeRow.layer.cornerRadius = 12;
+    themeRow.backgroundColor = card;
+    [themeRow addSubview:[self labelWithText:@"Giao diện" frame:CGRectMake(12, 20, 120, 24) fontSize:15 bold:YES]];
+    [themeRow addSubview:[self buttonWithTitle:@"Dark" frame:CGRectMake(fullWidth - 150, 14, 66, 36) action:@selector(useDarkTheme) target:self]];
+    [themeRow addSubview:[self buttonWithTitle:@"Light" frame:CGRectMake(fullWidth - 78, 14, 66, 36) action:@selector(useLightTheme) target:self]];
+    [view addSubview:themeRow];
+    [view addSubview:[self buttonWithTitle:@"Reset zoom" frame:CGRectMake(x, 410, fullWidth, 42) action:@selector(resetZoom) target:self]];
+}
+
++ (void)buildAccountPageInView:(UIScrollView *)view accent:(UIColor *)accent card:(UIColor *)card {
+    CGFloat x = 10;
+    CGFloat fullWidth = view.bounds.size.width - 20;
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    NSString *bundle = HOStringValue(info[@"CFBundleIdentifier"]);
+    NSString *version = HOStringValue(info[@"CFBundleShortVersionString"]);
+    NSString *build = HOStringValue(info[@"CFBundleVersion"]);
+    NSString *device = [NSString stringWithFormat:@"%@ · iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion];
+    NSString *jailbreak = HOJailbreakDetected() ? @"YES" : @"NO";
+    NSArray<NSArray<NSString *> *> *cards = @[
+        @[@"DEVICE", device],
+        @[@"UUID", HOFakeUUIDString()],
+        @[@"APP", [NSString stringWithFormat:@"%@ %@(%@)", bundle, version, build]],
+        @[@"HOOK", [NSString stringWithFormat:@"%@ · FENIX", jailbreak]],
+        @[@"IP", HOLocalIP()],
+        @[@"TOKEN", HOMaskedStoredToken()]
+    ];
+    CGFloat cardWidth = (fullWidth - 8) / 2;
+    for (NSInteger index = 0; index < cards.count; index++) {
+        UIView *item = [[UIView alloc] initWithFrame:CGRectMake(x + (index % 2) * (cardWidth + 8), (index / 2) * 72, cardWidth, 64)];
+        item.layer.cornerRadius = 10;
+        item.backgroundColor = card;
+        [item addSubview:[self labelWithText:cards[index][0] frame:CGRectMake(8, 4, cardWidth - 16, 14) fontSize:10 bold:YES]];
+        UILabel *value = [self labelWithText:cards[index][1] frame:CGRectMake(8, 22, cardWidth - 16, 34) fontSize:11 bold:NO];
+        value.numberOfLines = 2;
+        value.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [item addSubview:value];
+        [view addSubview:item];
+    }
+    [view addSubview:[self labelWithText:@"Cấu hình AI" frame:CGRectMake(x, 224, fullWidth, 22) fontSize:15 bold:YES]];
+    UITextField *endpoint = [self textFieldWithPlaceholder:@"API endpoint" frame:CGRectMake(x, 252, fullWidth, 30) tag:HO_ENDPOINT_FIELD_TAG secure:NO];
+    endpoint.text = hoAIEndpoint;
+    [view addSubview:endpoint];
+    UITextField *model = [self textFieldWithPlaceholder:@"Model" frame:CGRectMake(x, 290, cardWidth, 30) tag:HO_MODEL_FIELD_TAG secure:NO];
+    model.text = hoAIModel;
+    [view addSubview:model];
+    UITextField *key = [self textFieldWithPlaceholder:@"Key" frame:CGRectMake(x + cardWidth + 8, 290, cardWidth, 30) tag:HO_KEY_FIELD_TAG secure:YES];
+    key.text = hoAIKey;
+    [view addSubview:key];
+    NSArray<NSString *> *actions = @[@"Giải câu hỏi", @"Danh sách bài", @"Min", @"Zoom"];
+    NSArray<NSString *> *selectors = @[@"solveQuestion", @"showQuestionList", @"minimize", @"resetZoom"];
+    for (NSInteger index = 0; index < actions.count; index++) {
+        UIButton *button = [self buttonWithTitle:actions[index] frame:CGRectMake(x + (index % 2) * (cardWidth + 8), 334 + (index / 2) * 50, cardWidth, 42) action:NSSelectorFromString(selectors[index]) target:self];
+        button.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+        button.titleLabel.numberOfLines = 2;
+        [view addSubview:button];
+    }
 }
 
 + (void)change:(HOSwitch *)sender {
@@ -1733,11 +1843,18 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 
 + (void)switchTab:(NSInteger)tab {
     hoTab = tab;
+    if (tab <= 2) {
+        hoExpandedGroup = tab + 1;
+    }
     if (hoMenuWindow && !hoMenuWindow.hidden && !hoIconVisible) {
         [self redraw];
         return;
     }
     [self show];
+}
+
++ (void)switchTabButton:(UIButton *)button {
+    [self switchTab:button.tag];
 }
 
 + (void)toggleAllParent {
@@ -1761,12 +1878,17 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 }
 
 + (void)expandAI {
-    hoExpandedGroup = hoExpandedGroup == 2 ? 0 : 2;
+    hoExpandedGroup = hoExpandedGroup == 4 ? 0 : 4;
+    [self redrawIfVisible];
+}
+
++ (void)expandGroupButton:(UIButton *)button {
+    hoExpandedGroup = hoExpandedGroup == button.tag ? 0 : button.tag;
     [self redrawIfVisible];
 }
 
 + (void)openAIConfig {
-    [self switchTab:2];
+    [self switchTab:4];
 }
 
 + (void)allOn {
@@ -1801,12 +1923,12 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 }
 
 + (void)showSettings {
-    [self switchTab:1];
+    [self switchTab:3];
 }
 
 + (void)showAccount {
     HOEnsureAIHandler();
-    [self switchTab:2];
+    [self switchTab:4];
 }
 
 + (void)solveQuestion {
@@ -1915,6 +2037,23 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 + (void)languageChanged:(UISegmentedControl *)control {
     hoLanguage = control.selectedSegmentIndex;
     [self redrawIfVisible];
+}
+
++ (void)languageTapped {
+    UIViewController *controller = [self topViewController];
+    if (!controller) {
+        return;
+    }
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Ngôn ngữ" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSString *> *titles = @[@"Tiếng Việt", @"English", @"Tiếng Trung"];
+    for (NSInteger index = 0; index < titles.count; index++) {
+        [sheet addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            hoLanguage = index;
+            [HOMenu redrawIfVisible];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    [controller presentViewController:sheet animated:YES completion:nil];
 }
 
 + (void)selectColor:(UIButton *)button {
