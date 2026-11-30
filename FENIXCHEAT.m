@@ -2061,7 +2061,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     HOAIProvider provider = HOAIProviderForKey(hoAIKey);
     NSString *keyState = hoAIKey.length > 0 ? HOLocalized5(@"Đã lưu", @"Saved", @"已保存", @"Enregistré", @"Guardada") : HOLocalized5(@"Chưa có", @"Missing", @"未设置", @"Manquant", @"Falta");
     NSString *resultState = hoAIResult.length > 0 ? HOLocalized5(@"Có kết quả", @"Has result", @"有结果", @"Résultat prêt", @"Hay resultado") : HOLocalized5(@"Chưa có", @"None", @"无", @"Aucun", @"Ninguno");
-    CGFloat y = 58;
+    __block CGFloat y = 58;
 
     void (^addSection)(NSString *, NSArray<NSArray<NSString *> *> *) = ^(NSString *title, NSArray<NSArray<NSString *> *> *rows) {
         UILabel *section = [self labelWithText:title frame:CGRectMake(x, y, fullWidth, 22) fontSize:14 bold:YES];
