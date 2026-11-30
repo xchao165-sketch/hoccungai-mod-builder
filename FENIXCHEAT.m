@@ -17,8 +17,9 @@
 #define HO_ENDPOINT_FIELD_TAG 981376
 #define HO_MODEL_FIELD_TAG 981377
 #define HO_KEY_FIELD_TAG 981378
-#define HO_PANEL_WIDTH 400.0
-#define HO_PANEL_HEIGHT 700.0
+#define HO_PANEL_WIDTH 760.0
+#define HO_PANEL_HEIGHT 440.0
+#define HO_TAB_BAR_HEIGHT 44.0
 #define HO_MIN_SCALE 0.55
 #define HO_DEFAULT_SCALE 1.0
 #define HO_STATUS_LABEL_TAG 981379
@@ -179,6 +180,7 @@ static IMP HOOrigMethodChannel;
 static HOAIHandler *hoAIHandler;
 static WKWebView *hoLastWebView;
 static NSMutableArray<NSDictionary *> *hoQuestionSets;
+static dispatch_queue_t hoQuestionQueue;
 static NSHashTable<WKUserContentController *> *hoAIRegisteredControllers;
 static NSString *hoAIEndpoint = @"";
 static NSString *hoAIModel = @"gpt-4o-mini";
@@ -195,6 +197,14 @@ static NSString *const HOAIEndpointKey = @"fenix.ai.endpoint";
 static NSString *const HOAIModelKey = @"fenix.ai.model";
 static NSString *const HOAIKeyKey = @"fenix.ai.key";
 static NSString *const HOSavedQuestionsKey = @"fenix.saved.questions";
+
+static CGSize HOGeometryBounds(void) {
+    CGSize size = [HOMenu appWindow].bounds.size;
+    if (size.width < 1.0 || size.height < 1.0) {
+        size = UIScreen.mainScreen.bounds.size;
+    }
+    return size;
+}
 
 static BOOL HOUnblocked(HOToggle toggle) {
     return hoStates[toggle];
@@ -903,8 +913,11 @@ static void HOHookSystem(void) {
     HOReplaceClassMethod(NSJSONSerialization.class, @selector(JSONObjectWithData:options:error:), "ho_JSONObjectWithData:options:error:", ^id(id self, NSData *data, NSJSONReadingOptions options, NSError **error) {
         id (*original)(id, SEL, NSData *, NSJSONReadingOptions, NSError **) = (void *)HOOrigJSONObject;
         id object = original ? original(self, @selector(JSONObjectWithData:options:error:), data, options, error) : nil;
-        if (object) {
-            HOCollectQuestionSets(object);
+        if (object && hoQuestionQueue) {
+            id captured = [object copy];
+            dispatch_async(hoQuestionQueue, ^{
+                HOCollectQuestionSets(captured);
+            });
         }
         return object;
     }, &HOOrigJSONObject);
@@ -1198,13 +1211,16 @@ static void HOEvaluateOriginal(WKWebView *webView, NSString *script, void (^comp
 }
 
 static void HOFillAnswerInWebView(NSString *answerText) {
-    WKWebView *webView = HOCurrentWebView();
-    if (!webView || answerText.length == 0 || !HOUnblocked(HOToggleAutoFill)) {
-        return;
-    }
-    NSString *escaped = HOEscapeJS(answerText);
+    NSString *answer = [answerText copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        WKWebView *webView = HOCurrentWebView();
+        if (!webView || answer.length == 0 || !HOUnblocked(HOToggleAutoFill)) {
+            return;
+        }
+        NSString *escaped = HOEscapeJS(answer);
     NSString *script = [NSString stringWithFormat:@"(function(){var raw='%@';var autoClick=%@;var norm=function(s){return (s||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();};var nraw=norm(raw);var letter='';var marker=nraw.match(/(?:dap an|answer|chon|ket qua|dung)[^a-z0-9]{0,12}([a-e])\\b/);if(marker)letter=marker[1].toUpperCase();if(!letter){var plain=nraw.match(/\\b([a-e])\\s*[.):\\-]/);if(plain)letter=plain[1].toUpperCase();}var idx=nraw.search(/(?:dap an|answer|chon|ket qua)/);var keys=nraw.slice(idx>=0?idx:0).split(' ').filter(function(w){return w.length>3&&({'dap':1,'an':1,'answer':1,'chon':1,'ket':1,'qua':1,'dung':1,'correct':1})[w]!==1;});var candidates=Array.prototype.slice.call(document.querySelectorAll('input[type=radio],input[type=checkbox],[role=radio],[data-option],[data-answer],.option,.answer,.choice,.cau-tra-loi,.dap-an,.select-item,label'));candidates=candidates.filter(function(el){return el.id!=='fenix_solve_btn'&&!el.closest('button,a,[type=submit],[type=button]');});var target=null;function letterOf(el){var text=[el.getAttribute('data-option'),el.getAttribute('data-answer'),el.getAttribute('value'),el.textContent].join(' ');var n=norm(text);return (n.match(/\\b([a-e])\\b/)||[])[1]||'';}if(letter){for(var i=0;i<candidates.length;i++){if(letterOf(candidates[i]).toLowerCase()===letter.toLowerCase()){target=candidates[i];break;}}}if(!target&&letter){var pos=letter.charCodeAt(0)-65;if(pos>=0&&pos<candidates.length)target=candidates[pos];}if(!target&&keys.length){var best=0;for(var j=0;j<candidates.length;j++){var n=norm(candidates[j].textContent);var score=0;for(var k=0;k<keys.length;k++){if(n.indexOf(keys[k])>=0)score++;}if(score>best){best=score;target=candidates[j];}}}if(!target)return 'none';var input=null;if(target.tagName==='INPUT'&&(target.type==='radio'||target.type==='checkbox'))input=target;else input=target.querySelector('input[type=radio],input[type=checkbox]');if(input){input.checked=true;var changeEvent=document.createEvent('HTMLEvents');changeEvent.initEvent('input',true,true);input.dispatchEvent(changeEvent);var changeEvent2=document.createEvent('HTMLEvents');changeEvent2.initEvent('change',true,true);input.dispatchEvent(changeEvent2);}else if(autoClick){var clickEvent=document.createEvent('MouseEvents');clickEvent.initMouseEvent('click',true,true,window,0,0,0,0,0,false,false,false,false,0,null);target.dispatchEvent(clickEvent);}return input?'input':'click';})()", escaped, HOUnblocked(HOToggleAutoSelect) ? @"true" : @"false"];
-    HOEvaluateOriginal(webView, script, nil);
+        HOEvaluateOriginal(webView, script, nil);
+    });
 }
 
 static void HOInjectSolveButton(void) {
@@ -1491,7 +1507,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 }
 
 + (CGPoint)baseMenuCenter {
-    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGSize screen = HOGeometryBounds();
     return CGPointMake(screen.width / 2, screen.height / 2);
 }
 
@@ -1502,7 +1518,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 
 + (CGPoint)floatingIconCenter {
     if (hoIconCenter.x == 0.0 && hoIconCenter.y == 0.0) {
-        CGSize screen = UIScreen.mainScreen.bounds.size;
+        CGSize screen = HOGeometryBounds();
         hoIconCenter = CGPointMake(screen.width - HO_ICON_SIZE, 140.0);
     }
     return hoIconCenter;
@@ -1518,7 +1534,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     }
     CGPoint translation = [gesture translationInView:panel.superview];
     CGPoint next = CGPointMake(hoPanStartCenter.x + translation.x, hoPanStartCenter.y + translation.y);
-    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGSize screen = panel.superview ? panel.superview.bounds.size : HOGeometryBounds();
     CGFloat halfWidth = panel.frame.size.width / 2;
     CGFloat halfHeight = panel.frame.size.height / 2;
     next.x = MIN(MAX(next.x, halfWidth + 6), screen.width - halfWidth - 6);
@@ -1560,7 +1576,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     }
     CGPoint translation = [gesture translationInView:icon.superview];
     CGPoint next = CGPointMake(hoIconPanStart.x + translation.x, hoIconPanStart.y + translation.y);
-    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGSize screen = icon.superview ? icon.superview.bounds.size : HOGeometryBounds();
     CGFloat half = HO_ICON_SIZE / 2 + 6;
     next.x = MIN(MAX(next.x, half), screen.width - half);
     next.y = MIN(MAX(next.y, half), screen.height - half);
@@ -1650,7 +1666,8 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         return;
     }
     if (!hoMenuWindow) {
-        hoMenuWindow = [[HOOverlayWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        CGSize bounds = HOGeometryBounds();
+        hoMenuWindow = [[HOOverlayWindow alloc] initWithFrame:CGRectMake(0.0, 0.0, bounds.width, bounds.height)];
         hoMenuWindow.windowLevel = UIWindowLevelAlert + 100;
         hoMenuWindow.backgroundColor = UIColor.clearColor;
         hoMenuWindow.tag = HO_MENU_TAG;
@@ -1781,12 +1798,14 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     UIColor *sidebarColor = hoTheme == 0 ? [UIColor colorWithRed:13.0 / 255.0 green:13.0 / 255.0 blue:24.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
     UIColor *background = hoTheme == 0 ? [UIColor colorWithRed:11.0 / 255.0 green:11.0 / 255.0 blue:20.0 / 255.0 alpha:0.96 * hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:0.96 * hoMenuAlpha];
     UIColor *off = hoTheme == 0 ? [UIColor colorWithWhite:0.16 alpha:1.0] : [UIColor colorWithWhite:0.82 alpha:1.0];
-    CGFloat width = MIN(HO_PANEL_WIDTH, UIScreen.mainScreen.bounds.size.width - 24.0);
-    CGFloat height = MIN(HO_PANEL_HEIGHT, UIScreen.mainScreen.bounds.size.height - 40.0);
+    CGSize bounds = HOGeometryBounds();
+    CGFloat width = MIN(HO_PANEL_WIDTH, bounds.width - 20.0);
+    CGFloat height = MIN(HO_PANEL_HEIGHT, MIN(bounds.height - 20.0, width * 0.62));
+    CGFloat tabBarHeight = HO_TAB_BAR_HEIGHT;
 
     UIVisualEffectView *panel = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:hoTheme == 0 ? UIBlurEffectStyleDark : UIBlurEffectStyleLight]];
     panel.frame = CGRectMake(0, 0, width, height);
-    panel.layer.cornerRadius = 14;
+    panel.layer.cornerRadius = 18;
     panel.layer.borderWidth = 0.5;
     panel.layer.borderColor = hoTheme == 0 ? [UIColor colorWithWhite:1.0 alpha:0.14].CGColor : [UIColor colorWithWhite:0.0 alpha:0.12].CGColor;
     panel.clipsToBounds = YES;
@@ -1809,10 +1828,10 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     pinch.cancelsTouchesInView = NO;
     [panel addGestureRecognizer:pinch];
 
-    UIView *sidebar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 112, height)];
-    sidebar.tag = HO_OPACITY_SIDEBAR_TAG;
-    sidebar.backgroundColor = sidebarColor;
-    [panel.contentView addSubview:sidebar];
+    UIView *tabBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, tabBarHeight)];
+    tabBar.tag = HO_OPACITY_SIDEBAR_TAG;
+    tabBar.backgroundColor = sidebarColor;
+    [panel.contentView addSubview:tabBar];
 
     NSArray<NSString *> *tabTitles = @[
         HOLocalized5(@"Chức năng", @"Functions", @"功能", @"Fonctions", @"Funciones"),
@@ -1820,30 +1839,32 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         HOLocalized5(@"Tài khoản", @"Account", @"账户", @"Compte", @"Cuenta")
     ];
     NSArray<NSString *> *tabIcons = @[@"◇", @"⚙", @"◎"];
+    CGFloat gap = 6.0;
+    CGFloat tabWidth = (width - 16.0 - gap * 2.0) / 3.0;
     for (NSInteger index = 0; index < tabTitles.count; index++) {
-        UIButton *tab = [self buttonWithTitle:[NSString stringWithFormat:@"%@\n%@", tabIcons[index], tabTitles[index]] frame:CGRectMake(8, 74 + index * 68, 96, 58) action:@selector(switchTabButton:) target:self];
+        UIButton *tab = [self buttonWithTitle:[NSString stringWithFormat:@"%@ %@", tabIcons[index], tabTitles[index]] frame:CGRectMake(8.0 + index * (tabWidth + gap), 4.0, tabWidth, tabBarHeight - 8.0) action:@selector(switchTabButton:) target:self];
         tab.tag = index;
-        tab.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-        tab.titleLabel.numberOfLines = 2;
-        tab.layer.cornerRadius = 12;
+        tab.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        tab.titleLabel.numberOfLines = 1;
+        tab.layer.cornerRadius = 10;
         tab.backgroundColor = hoTab == index ? [accent colorWithAlphaComponent:0.82] : UIColor.clearColor;
         [tab setTitleColor:hoTab == index ? HOAccentTextColor() : [self textColor] forState:UIControlStateNormal];
-        [sidebar addSubview:tab];
+        [tabBar addSubview:tab];
     }
 
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(112, 0, width - 112, height)];
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, tabBarHeight, width, height - tabBarHeight)];
     scroll.showsVerticalScrollIndicator = NO;
-    CGFloat extra = hoTab == 0 ? 620 : hoTab == 1 ? 260 : 560;
-    scroll.contentSize = CGSizeMake(width - 112, height + extra);
+    CGFloat extra = hoTab == 0 ? 1140.0 : hoTab == 1 ? 380.0 : 720.0;
+    scroll.contentSize = CGSizeMake(width, scroll.bounds.size.height + extra);
     [panel.contentView addSubview:scroll];
 
     NSInteger safeTab = MIN(MAX(hoTab, 0), 2);
-    [scroll addSubview:[self labelWithText:tabTitles[safeTab] frame:CGRectMake(12, 14, 150, 30) fontSize:20 bold:YES]];
+    [scroll addSubview:[self labelWithText:tabTitles[safeTab] frame:CGRectMake(12, 8, 150, 26) fontSize:18 bold:YES]];
     SEL themeAction = hoTheme == 0 ? @selector(useLightTheme) : @selector(useDarkTheme);
-    UIButton *themeButton = [self buttonWithTitle:hoTheme == 0 ? @"☾" : @"☀" frame:CGRectMake(width - 112 - 66, 12, 28, 28) action:themeAction target:self];
+    UIButton *themeButton = [self buttonWithTitle:hoTheme == 0 ? @"☾" : @"☀" frame:CGRectMake(width - 66, 6, 28, 28) action:themeAction target:self];
     themeButton.titleLabel.font = [UIFont systemFontOfSize:18];
     [scroll addSubview:themeButton];
-    UIButton *closeButton = [self buttonWithTitle:@"×" frame:CGRectMake(width - 112 - 30, 12, 24, 28) action:@selector(minimize) target:self];
+    UIButton *closeButton = [self buttonWithTitle:@"×" frame:CGRectMake(width - 30, 6, 24, 28) action:@selector(minimize) target:self];
     closeButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
     [scroll addSubview:closeButton];
 
@@ -2270,16 +2291,22 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         if (!controller) {
             return;
         }
-        if (hoQuestionSets.count == 0) {
+        __block NSArray<NSDictionary *> *entries = @[];
+        if (hoQuestionQueue) {
+            dispatch_sync(hoQuestionQueue, ^{
+                entries = [hoQuestionSets copy] ?: @[];
+            });
+        }
+        if (entries.count == 0) {
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"FENIXCHEAT" message:HOLocalized(@"Chưa thấy API danh sách bài. Vào bài/thi để app tải danh sách rồi mở lại menu.", @"No exam list captured yet. Open an exam screen so the app loads its list, then reopen the menu.", @"尚未捕获题目列表。请先打开考试页面加载列表。") preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Đóng", @"Close", @"关闭") style:UIAlertActionStyleCancel handler:nil]];
             [controller presentViewController:alert animated:YES completion:nil];
             return;
         }
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:HOLocalized(@"Chọn bài cần làm", @"Choose an exam", @"选择题目") message:[NSString stringWithFormat:@"%lu bài đã lọc", (unsigned long)hoQuestionSets.count] preferredStyle:UIAlertControllerStyleActionSheet];
-        NSInteger limit = MIN((NSInteger)hoQuestionSets.count, 12);
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:HOLocalized(@"Chọn bài cần làm", @"Choose an exam", @"选择题目") message:[NSString stringWithFormat:@"%lu bài đã lọc", (unsigned long)entries.count] preferredStyle:UIAlertControllerStyleActionSheet];
+        NSInteger limit = MIN((NSInteger)entries.count, 12);
         for (NSInteger index = 0; index < limit; index++) {
-            NSDictionary *entry = hoQuestionSets[(NSUInteger)index];
+            NSDictionary *entry = entries[(NSUInteger)index];
             NSString *title = HOStringValue(entry[@"title"]);
             NSString *identifier = HOStringValue(entry[@"id"]);
             if (identifier.length > 0) {
@@ -2290,6 +2317,11 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
             }]];
         }
         [sheet addAction:[UIAlertAction actionWithTitle:HOLocalized(@"Đóng", @"Close", @"关闭") style:UIAlertActionStyleCancel handler:nil]];
+        if (sheet.popoverPresentationController) {
+            sheet.popoverPresentationController.sourceView = controller.view;
+            sheet.popoverPresentationController.sourceRect = CGRectMake(controller.view.bounds.midX, controller.view.bounds.midY, 1.0, 1.0);
+            sheet.popoverPresentationController.permittedArrowDirections = 0;
+        }
         [controller presentViewController:sheet animated:YES completion:nil];
     });
 }
@@ -2358,11 +2390,14 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     if (!HOUnblocked(HOToggleResetSession)) {
         return;
     }
-    [hoQuestionSets removeAllObjects];
+    if (hoQuestionQueue) {
+        dispatch_sync(hoQuestionQueue, ^{
+            [hoQuestionSets removeAllObjects];
+        });
+    }
     hoAIResult = @"";
     [NSUserDefaults.standardUserDefaults removeObjectForKey:HOSavedQuestionsKey];
     [NSUserDefaults.standardUserDefaults synchronize];
-    HORemoveSolveButton();
     [self redrawIfVisible];
 }
 
@@ -2420,6 +2455,11 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = controller.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(controller.view.bounds.midX, controller.view.bounds.midY, 1.0, 1.0);
+        sheet.popoverPresentationController.permittedArrowDirections = 0;
+    }
     [controller presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -2586,6 +2626,7 @@ __attribute__((constructor)) static void HOEntry(void) {
     dispatch_once(&onceToken, ^{
         hoBlockObservers = [NSMutableArray array];
         hoTargetObservers = [NSMutableArray array];
+        hoQuestionQueue = dispatch_queue_create("fenix.question.sets", DISPATCH_QUEUE_SERIAL);
         hoQuestionSets = [NSMutableArray array];
         hoScriptControllers = [NSHashTable weakObjectsHashTable];
         hoAIRegisteredControllers = [NSHashTable weakObjectsHashTable];
