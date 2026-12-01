@@ -436,16 +436,23 @@ static void HOIconAddCircle(UIBezierPath *path, CGPoint center, CGFloat radius) 
     [path addArcWithCenter:center radius:radius startAngle:0.0 endAngle:2.0 * M_PI clockwise:YES];
 }
 
-static void HOIconAppendRect(UIBezierPath *path, CGRect rect) {
-    [path appendBezierPath:[UIBezierPath bezierPathWithRect:rect]];
+static void HOIconStrokePath(UIBezierPath *path) {
+    path.lineWidth = 2.0;
+    path.lineCapStyle = kCGLineCapRound;
+    path.lineJoinStyle = kCGLineJoinRound;
+    [path stroke];
 }
 
-static void HOIconAppendOval(UIBezierPath *path, CGRect rect) {
-    [path appendBezierPath:[UIBezierPath bezierPathWithOvalInRect:rect]];
+static void HOIconStrokeRect(CGRect rect) {
+    HOIconStrokePath([UIBezierPath bezierPathWithRect:rect]);
 }
 
-static void HOIconAppendRoundedRect(UIBezierPath *path, CGRect rect, CGFloat radius) {
-    [path appendBezierPath:[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius]];
+static void HOIconStrokeOval(CGRect rect) {
+    HOIconStrokePath([UIBezierPath bezierPathWithOvalInRect:rect]);
+}
+
+static void HOIconStrokeRoundedRect(CGRect rect, CGFloat radius) {
+    HOIconStrokePath([UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius]);
 }
 
 static void HOIconDrawGlyph(HOIconGlyph glyph) {
@@ -528,7 +535,7 @@ static void HOIconDrawGlyph(HOIconGlyph glyph) {
             break;
         }
         case HOIconGlyphMonitor: {
-            HOIconAppendRect(path, CGRectMake(3.0, 4.0, 18.0, 12.0));
+            HOIconStrokeRect(CGRectMake(3.0, 4.0, 18.0, 12.0));
             HOIconAddLine(path, CGPointMake(8.0, 21.0), CGPointMake(16.0, 21.0));
             HOIconAddLine(path, CGPointMake(12.0, 16.0), CGPointMake(12.0, 21.0));
             break;
@@ -542,22 +549,19 @@ static void HOIconDrawGlyph(HOIconGlyph glyph) {
         }
         case HOIconGlyphGlobe: {
             HOIconAddCircle(path, CGPointMake(12.0, 12.0), 9.0);
-            HOIconAppendOval(path, CGRectMake(3.0, 7.5, 18.0, 9.0));
+            HOIconStrokeOval(CGRectMake(3.0, 7.5, 18.0, 9.0));
             HOIconAddLine(path, CGPointMake(3.0, 12.0), CGPointMake(21.0, 12.0));
             break;
         }
         case HOIconGlyphGrid: {
-            HOIconAppendRoundedRect(path, CGRectMake(3.0, 3.0, 7.0, 7.0), 1.5);
-            HOIconAppendRoundedRect(path, CGRectMake(14.0, 3.0, 7.0, 7.0), 1.5);
-            HOIconAppendRoundedRect(path, CGRectMake(3.0, 14.0, 7.0, 7.0), 1.5);
-            HOIconAppendRoundedRect(path, CGRectMake(14.0, 14.0, 7.0, 7.0), 1.5);
+            HOIconStrokeRoundedRect(CGRectMake(3.0, 3.0, 7.0, 7.0), 1.5);
+            HOIconStrokeRoundedRect(CGRectMake(14.0, 3.0, 7.0, 7.0), 1.5);
+            HOIconStrokeRoundedRect(CGRectMake(3.0, 14.0, 7.0, 7.0), 1.5);
+            HOIconStrokeRoundedRect(CGRectMake(14.0, 14.0, 7.0, 7.0), 1.5);
             break;
         }
     }
-    path.lineWidth = 2.0;
-    path.lineCapStyle = kCGLineCapRound;
-    path.lineJoinStyle = kCGLineJoinRound;
-    [path stroke];
+    HOIconStrokePath(path);
 }
 
 static UIImage *HOIconImage(HOIconGlyph glyph, CGFloat size) {
