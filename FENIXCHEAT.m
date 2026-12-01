@@ -436,6 +436,18 @@ static void HOIconAddCircle(UIBezierPath *path, CGPoint center, CGFloat radius) 
     [path addArcWithCenter:center radius:radius startAngle:0.0 endAngle:2.0 * M_PI clockwise:YES];
 }
 
+static void HOIconAppendRect(UIBezierPath *path, CGRect rect) {
+    [path appendBezierPath:[UIBezierPath bezierPathWithRect:rect]];
+}
+
+static void HOIconAppendOval(UIBezierPath *path, CGRect rect) {
+    [path appendBezierPath:[UIBezierPath bezierPathWithOvalInRect:rect]];
+}
+
+static void HOIconAppendRoundedRect(UIBezierPath *path, CGRect rect, CGFloat radius) {
+    [path appendBezierPath:[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius]];
+}
+
 static void HOIconDrawGlyph(HOIconGlyph glyph) {
     UIBezierPath *path = [UIBezierPath bezierPath];
     switch (glyph) {
@@ -516,7 +528,7 @@ static void HOIconDrawGlyph(HOIconGlyph glyph) {
             break;
         }
         case HOIconGlyphMonitor: {
-            [path appendBezierPathWithRect:CGRectMake(3.0, 4.0, 18.0, 12.0)];
+            HOIconAppendRect(path, CGRectMake(3.0, 4.0, 18.0, 12.0));
             HOIconAddLine(path, CGPointMake(8.0, 21.0), CGPointMake(16.0, 21.0));
             HOIconAddLine(path, CGPointMake(12.0, 16.0), CGPointMake(12.0, 21.0));
             break;
@@ -530,15 +542,15 @@ static void HOIconDrawGlyph(HOIconGlyph glyph) {
         }
         case HOIconGlyphGlobe: {
             HOIconAddCircle(path, CGPointMake(12.0, 12.0), 9.0);
-            [path appendBezierPathWithOvalInRect:CGRectMake(3.0, 7.5, 18.0, 9.0)];
+            HOIconAppendOval(path, CGRectMake(3.0, 7.5, 18.0, 9.0));
             HOIconAddLine(path, CGPointMake(3.0, 12.0), CGPointMake(21.0, 12.0));
             break;
         }
         case HOIconGlyphGrid: {
-            [path appendBezierPathWithRoundedRect:CGRectMake(3.0, 3.0, 7.0, 7.0) cornerRadius:1.5];
-            [path appendBezierPathWithRoundedRect:CGRectMake(14.0, 3.0, 7.0, 7.0) cornerRadius:1.5];
-            [path appendBezierPathWithRoundedRect:CGRectMake(3.0, 14.0, 7.0, 7.0) cornerRadius:1.5];
-            [path appendBezierPathWithRoundedRect:CGRectMake(14.0, 14.0, 7.0, 7.0) cornerRadius:1.5];
+            HOIconAppendRoundedRect(path, CGRectMake(3.0, 3.0, 7.0, 7.0), 1.5);
+            HOIconAppendRoundedRect(path, CGRectMake(14.0, 3.0, 7.0, 7.0), 1.5);
+            HOIconAppendRoundedRect(path, CGRectMake(3.0, 14.0, 7.0, 7.0), 1.5);
+            HOIconAppendRoundedRect(path, CGRectMake(14.0, 14.0, 7.0, 7.0), 1.5);
             break;
         }
     }
