@@ -402,8 +402,19 @@ static UIColor *HOAccentColor(void) {
     return colors[(NSUInteger)hoAccentColorIndex % colors.count];
 }
 
+static CGFloat HOAccentLuminance(void) {
+    CGFloat red = 1.0;
+    CGFloat green = 1.0;
+    CGFloat blue = 1.0;
+    CGFloat alpha = 1.0;
+    if (![HOAccentColor() getRed:&red green:&green blue:&blue alpha:&alpha]) {
+        return 1.0;
+    }
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
 static UIColor *HOAccentTextColor(void) {
-    return hoAccentColorIndex == 0 ? [UIColor colorWithWhite:0.08 alpha:1.0] : UIColor.whiteColor;
+    return HOAccentLuminance() > 0.62 ? [UIColor colorWithWhite:0.08 alpha:1.0] : UIColor.whiteColor;
 }
 
 typedef NS_ENUM(NSInteger, HOIconGlyph) {
@@ -425,6 +436,7 @@ typedef NS_ENUM(NSInteger, HOIconGlyph) {
 };
 
 static NSCache<NSString *, UIImage *> *hoIconCache;
+static CGFloat hoIconRenderSize = 24.0;
 
 static void HOIconAddLine(UIBezierPath *path, CGPoint from, CGPoint to) {
     [path moveToPoint:from];
@@ -437,22 +449,10 @@ static void HOIconAddCircle(UIBezierPath *path, CGPoint center, CGFloat radius) 
 }
 
 static void HOIconStrokePath(UIBezierPath *path) {
-    path.lineWidth = 2.0;
+    path.lineWidth = 2.0 * (24.0 / hoIconRenderSize);
     path.lineCapStyle = kCGLineCapRound;
     path.lineJoinStyle = kCGLineJoinRound;
     [path stroke];
-}
-
-static void HOIconStrokeRect(CGRect rect) {
-    HOIconStrokePath([UIBezierPath bezierPathWithRect:rect]);
-}
-
-static void HOIconStrokeOval(CGRect rect) {
-    HOIconStrokePath([UIBezierPath bezierPathWithOvalInRect:rect]);
-}
-
-static void HOIconStrokeRoundedRect(CGRect rect, CGFloat radius) {
-    HOIconStrokePath([UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius]);
 }
 
 static void HOIconDrawGlyph(HOIconGlyph glyph) {
@@ -535,7 +535,7 @@ static void HOIconDrawGlyph(HOIconGlyph glyph) {
             break;
         }
         case HOIconGlyphMonitor: {
-            HOIconStrokeRect(CGRectMake(3.0, 4.0, 18.0, 12.0));
+            HOIconStrokePath([UIBezierPath bezierPathWithRect:CGRectMake(3.0, 4.0, 18.0, 12.0)]);
             HOIconAddLine(path, CGPointMake(8.0, 21.0), CGPointMake(16.0, 21.0));
             HOIconAddLine(path, CGPointMake(12.0, 16.0), CGPointMake(12.0, 21.0));
             break;
@@ -549,15 +549,15 @@ static void HOIconDrawGlyph(HOIconGlyph glyph) {
         }
         case HOIconGlyphGlobe: {
             HOIconAddCircle(path, CGPointMake(12.0, 12.0), 9.0);
-            HOIconStrokeOval(CGRectMake(3.0, 7.5, 18.0, 9.0));
+            HOIconStrokePath([UIBezierPath bezierPathWithOvalInRect:CGRectMake(3.0, 7.5, 18.0, 9.0)]);
             HOIconAddLine(path, CGPointMake(3.0, 12.0), CGPointMake(21.0, 12.0));
             break;
         }
         case HOIconGlyphGrid: {
-            HOIconStrokeRoundedRect(CGRectMake(3.0, 3.0, 7.0, 7.0), 1.5);
-            HOIconStrokeRoundedRect(CGRectMake(14.0, 3.0, 7.0, 7.0), 1.5);
-            HOIconStrokeRoundedRect(CGRectMake(3.0, 14.0, 7.0, 7.0), 1.5);
-            HOIconStrokeRoundedRect(CGRectMake(14.0, 14.0, 7.0, 7.0), 1.5);
+            HOIconStrokePath([UIBezierPath bezierPathWithRoundedRect:CGRectMake(3.0, 3.0, 7.0, 7.0) cornerRadius:1.5]);
+            HOIconStrokePath([UIBezierPath bezierPathWithRoundedRect:CGRectMake(14.0, 3.0, 7.0, 7.0) cornerRadius:1.5]);
+            HOIconStrokePath([UIBezierPath bezierPathWithRoundedRect:CGRectMake(3.0, 14.0, 7.0, 7.0) cornerRadius:1.5]);
+            HOIconStrokePath([UIBezierPath bezierPathWithRoundedRect:CGRectMake(14.0, 14.0, 7.0, 7.0) cornerRadius:1.5]);
             break;
         }
     }
@@ -580,9 +580,11 @@ static UIImage *HOIconImage(HOIconGlyph glyph, CGFloat size) {
         CGContextScaleCTM(context, pointSize / 24.0, pointSize / 24.0);
         CGContextSetLineCap(context, kCGLineCapRound);
         CGContextSetLineJoin(context, kCGLineJoinRound);
-        CGContextSetLineWidth(context, 2.0);
+        CGContextSetLineWidth(context, 2.0 * (24.0 / pointSize));
         [[UIColor whiteColor] setStroke];
+        hoIconRenderSize = pointSize;
         HOIconDrawGlyph(glyph);
+        hoIconRenderSize = 24.0;
     }
     UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
@@ -593,11 +595,32 @@ static UIImage *HOIconImage(HOIconGlyph glyph, CGFloat size) {
     return image;
 }
 
+static NSString *HOIconAccessibilityLabel(HOIconGlyph glyph) {
+    switch (glyph) {
+        case HOIconGlyphEye: return @"Functions";
+        case HOIconGlyphSettings: return @"Settings";
+        case HOIconGlyphUser: return @"Account";
+        case HOIconGlyphSun:
+        case HOIconGlyphMoon: return @"Theme";
+        case HOIconGlyphX: return @"Close";
+        case HOIconGlyphChevronUp: return @"Collapse";
+        case HOIconGlyphChevronDown: return @"Expand";
+        case HOIconGlyphCheck: return @"Toggle all";
+        case HOIconGlyphMinus: return @"Minimize";
+        case HOIconGlyphRotateCcw: return @"Reset zoom";
+        case HOIconGlyphMonitor: return @"Capture";
+        case HOIconGlyphKey: return @"Security";
+        case HOIconGlyphGlobe: return @"Language";
+        case HOIconGlyphGrid: return @"More";
+    }
+    return @"Icon";
+}
+
 static UIButton *HOIconButton(HOIconGlyph glyph, NSString *title, CGRect frame, id target, SEL action, BOOL selected) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.frame = frame;
     UIColor *accent = HOAccentColor();
-    UIColor *foreground = selected ? accent : [HOMenu textColor];
+    UIColor *foreground = selected ? (hoTheme == 0 ? accent : HOAccentTextColor()) : [HOMenu textColor];
     BOOL labeled = title.length > 0;
     [button setImage:HOIconImage(glyph, labeled ? 18.0 : 16.0) forState:UIControlStateNormal];
     button.tintColor = foreground;
@@ -614,7 +637,7 @@ static UIButton *HOIconButton(HOIconGlyph glyph, NSString *title, CGRect frame, 
         button.imageEdgeInsets = UIEdgeInsetsMake(-8.0, 0.0, 8.0, 0.0);
         button.titleEdgeInsets = UIEdgeInsetsMake(10.0, 0.0, -10.0, 0.0);
     }
-    button.accessibilityLabel = title;
+    button.accessibilityLabel = labeled ? title : HOIconAccessibilityLabel(glyph);
     if (target && action) {
         [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
     }
@@ -628,6 +651,13 @@ static UIImageView *HOIconView(HOIconGlyph glyph, CGFloat size, UIColor *color) 
     view.contentMode = UIViewContentModeScaleAspectFit;
     view.backgroundColor = UIColor.clearColor;
     return view;
+}
+
+static void HOIconAttachTrailingIcon(UIButton *button, HOIconGlyph glyph, UIColor *color) {
+    button.titleEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 18.0);
+    UIImageView *view = HOIconView(glyph, 14.0, color);
+    view.frame = CGRectMake(CGRectGetWidth(button.bounds) - 22.0, (CGRectGetHeight(button.bounds) - 14.0) / 2.0, 14.0, 14.0);
+    [button addSubview:view];
 }
 
 static HOIconGlyph HOIconForToggle(HOToggle toggle) {
@@ -661,27 +691,25 @@ static HOIconGlyph HOIconForToggle(HOToggle toggle) {
     }
 }
 
-static HOIconGlyph HOIconForActionTitle(NSString *title) {
-    if ([title rangeOfString:@"Chụp" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"capture" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+static HOIconGlyph HOIconForActionSelector(NSString *selectorName) {
+    if ([selectorName isEqualToString:NSStringFromSelector(@selector(captureQuestion))]) {
         return HOIconGlyphMonitor;
     }
-    if ([title rangeOfString:@"Lưu" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"save" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"Copy" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+    if ([selectorName isEqualToString:NSStringFromSelector(@selector(saveQuestion))] ||
+        [selectorName isEqualToString:NSStringFromSelector(@selector(copyAIResult))]) {
         return HOIconGlyphCheck;
     }
-    if ([title rangeOfString:@"Reset" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"Lịch sử" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"history" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+    if ([selectorName isEqualToString:NSStringFromSelector(@selector(resetSession))] ||
+        [selectorName isEqualToString:NSStringFromSelector(@selector(showAIHistory))]) {
         return HOIconGlyphRotateCcw;
     }
-    if ([title rangeOfString:@"Giải" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"solve" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+    if ([selectorName isEqualToString:NSStringFromSelector(@selector(solveQuestion))]) {
         return HOIconGlyphSun;
     }
-    if ([title rangeOfString:@"Cấu hình" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-        [title rangeOfString:@"API" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+    if ([selectorName isEqualToString:NSStringFromSelector(@selector(showQuestionList))]) {
+        return HOIconGlyphGrid;
+    }
+    if ([selectorName isEqualToString:NSStringFromSelector(@selector(toggleAPISection))]) {
         return HOIconGlyphSettings;
     }
     return HOIconGlyphGrid;
@@ -2008,9 +2036,9 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     if (!panel || ![panel isKindOfClass:UIVisualEffectView.class]) {
         return;
     }
-    UIColor *background = hoTheme == 0 ? [UIColor colorWithRed:11.0 / 255.0 green:11.0 / 255.0 blue:20.0 / 255.0 alpha:0.96 * hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:0.96 * hoMenuAlpha];
-    UIColor *sidebarColor = hoTheme == 0 ? [UIColor colorWithRed:13.0 / 255.0 green:13.0 / 255.0 blue:24.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
-    UIColor *card = hoTheme == 0 ? [UIColor colorWithRed:32.0 / 255.0 green:35.0 / 255.0 blue:45.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
+    UIColor *background = hoTheme == 0 ? [UIColor colorWithRed:8.0 / 255.0 green:9.0 / 255.0 blue:18.0 / 255.0 alpha:0.96 * hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:0.96 * hoMenuAlpha];
+    UIColor *sidebarColor = hoTheme == 0 ? [UIColor colorWithRed:10.0 / 255.0 green:11.0 / 255.0 blue:21.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
+    UIColor *card = hoTheme == 0 ? [UIColor colorWithRed:26.0 / 255.0 green:29.0 / 255.0 blue:41.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
     UIView *contentView = ((UIVisualEffectView *)panel).contentView;
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:contentView.subviews];
     while (queue.count > 0) {
@@ -2092,9 +2120,9 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
 
 + (UIView *)buildPanel {
     UIColor *accent = HOAccentColor();
-    UIColor *card = hoTheme == 0 ? [UIColor colorWithRed:32.0 / 255.0 green:35.0 / 255.0 blue:45.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
-    UIColor *sidebarColor = hoTheme == 0 ? [UIColor colorWithRed:13.0 / 255.0 green:13.0 / 255.0 blue:24.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
-    UIColor *background = hoTheme == 0 ? [UIColor colorWithRed:11.0 / 255.0 green:11.0 / 255.0 blue:20.0 / 255.0 alpha:0.96 * hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:0.96 * hoMenuAlpha];
+    UIColor *card = hoTheme == 0 ? [UIColor colorWithRed:26.0 / 255.0 green:29.0 / 255.0 blue:41.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
+    UIColor *sidebarColor = hoTheme == 0 ? [UIColor colorWithRed:10.0 / 255.0 green:11.0 / 255.0 blue:21.0 / 255.0 alpha:hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:hoMenuAlpha];
+    UIColor *background = hoTheme == 0 ? [UIColor colorWithRed:8.0 / 255.0 green:9.0 / 255.0 blue:18.0 / 255.0 alpha:0.96 * hoMenuAlpha] : [UIColor colorWithWhite:1.0 alpha:0.96 * hoMenuAlpha];
     UIColor *off = hoTheme == 0 ? [UIColor colorWithWhite:0.16 alpha:1.0] : [UIColor colorWithWhite:0.82 alpha:1.0];
     CGSize bounds = HOGeometryBounds();
     CGFloat width = MIN(HO_PANEL_WIDTH, bounds.width - 20.0);
@@ -2130,17 +2158,17 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     sidebar.backgroundColor = sidebarColor;
     [panel.contentView addSubview:sidebar];
 
-    NSArray<NSString *> *tabTitles = @[
-        HOLocalized5(@"Chức năng", @"Functions", @"功能", @"Fonctions", @"Funciones"),
-        HOLocalized5(@"Cài đặt", @"Settings", @"设置", @"Réglages", @"Ajustes"),
-        HOLocalized5(@"Tài khoản", @"Account", @"账户", @"Compte", @"Cuenta")
+    NSArray<NSDictionary *> *tabs = @[
+        @{@"title": HOLocalized5(@"Chức năng", @"Functions", @"功能", @"Fonctions", @"Funciones"), @"glyph": @(HOIconGlyphEye)},
+        @{@"title": HOLocalized5(@"Cài đặt", @"Settings", @"设置", @"Réglages", @"Ajustes"), @"glyph": @(HOIconGlyphSettings)},
+        @{@"title": HOLocalized5(@"Tài khoản", @"Account", @"账户", @"Compte", @"Cuenta"), @"glyph": @(HOIconGlyphUser)}
     ];
-    NSArray<NSNumber *> *tabGlyphs = @[@(HOIconGlyphEye), @(HOIconGlyphSettings), @(HOIconGlyphUser)];
     CGFloat tabGap = 6.0;
     CGFloat tabHeight = 64.0;
-    for (NSInteger index = 0; index < tabTitles.count; index++) {
-        UIButton *tab = HOIconButton((HOIconGlyph)tabGlyphs[index].integerValue,
-                                     tabTitles[index],
+    for (NSInteger index = 0; index < tabs.count; index++) {
+        NSDictionary *tabInfo = tabs[index];
+        UIButton *tab = HOIconButton((HOIconGlyph)[tabInfo[@"glyph"] integerValue],
+                                     (NSString *)tabInfo[@"title"],
                                      CGRectMake(6.0, 8.0 + index * (tabHeight + tabGap), HO_SIDEBAR_WIDTH - 12.0, tabHeight),
                                      self,
                                      @selector(switchTabButton:),
@@ -2156,8 +2184,8 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     scroll.contentSize = CGSizeMake(contentWidth, height + extra);
     [panel.contentView addSubview:scroll];
 
-    NSInteger safeTab = MIN(MAX(hoTab, 0), 2);
-    [scroll addSubview:[self labelWithText:tabTitles[safeTab] frame:CGRectMake(10, 8, 120, 24) fontSize:14 bold:YES]];
+    NSInteger safeTab = MIN(MAX(hoTab, 0), (NSInteger)tabs.count - 1);
+    [scroll addSubview:[self labelWithText:(NSString *)tabs[safeTab][@"title"] frame:CGRectMake(10, 8, 120, 24) fontSize:14 bold:YES]];
     SEL themeAction = hoTheme == 0 ? @selector(useLightTheme) : @selector(useDarkTheme);
     UIButton *themeButton = HOIconButton(hoTheme == 0 ? HOIconGlyphSun : HOIconGlyphMoon,
                                          nil,
@@ -2186,7 +2214,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     hideButton.titleLabel.font = [UIFont boldSystemFontOfSize:8];
     hideButton.layer.cornerRadius = 8;
     [panel.contentView addSubview:hideButton];
-    [panel.contentView addSubview:[self labelWithText:@"v14 · FENIXCHEAT" frame:CGRectMake(HO_SIDEBAR_WIDTH + 8, height - 28, 120, 13) fontSize:8 bold:NO]];
+    [panel.contentView addSubview:[self labelWithText:@"v15 · FENIXCHEAT" frame:CGRectMake(HO_SIDEBAR_WIDTH + 8, height - 28, 120, 13) fontSize:8 bold:NO]];
     panel.transform = CGAffineTransformMakeScale(hoMenuScale, hoMenuScale);
     return panel;
 }
@@ -2239,55 +2267,55 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
             break;
         }
     }
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(x, y, fullWidth, 58)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(x, y, fullWidth, 54)];
     header.tag = HO_OPACITY_CARD_TAG;
     header.backgroundColor = card;
-    header.layer.cornerRadius = 12;
+    header.layer.cornerRadius = 14;
     header.layer.borderWidth = 1.0;
     header.layer.borderColor = anyOn ? accent.CGColor : [UIColor colorWithWhite:0.45 alpha:1.0].CGColor;
     [view addSubview:header];
 
-    [header addSubview:[self labelWithText:title frame:CGRectMake(12, 15, fullWidth - 100, 24) fontSize:14 bold:YES]];
+    [header addSubview:[self labelWithText:title frame:CGRectMake(12, 13, fullWidth - 100, 24) fontSize:13 bold:YES]];
     SEL toggleAction = group == 1 ? @selector(toggleAllParent) : group == 2 ? @selector(toggleAIParent) : @selector(toggleBypassParent);
-    UIButton *square = HOIconButton(HOIconGlyphCheck,
-                                    nil,
-                                    CGRectMake(fullWidth - 76, 14, 28, 28),
-                                    self,
-                                    toggleAction,
-                                    anyOn);
-    [header addSubview:square];
+    UIButton *parentToggle = HOIconButton(HOIconGlyphCheck,
+                                          nil,
+                                          CGRectMake(fullWidth - 76, 12, 30, 30),
+                                          self,
+                                          toggleAction,
+                                          anyOn);
+    [header addSubview:parentToggle];
 
     UIButton *arrow = HOIconButton(hoExpandedGroup == group ? HOIconGlyphChevronUp : HOIconGlyphChevronDown,
                                    nil,
-                                   CGRectMake(fullWidth - 40, 14, 28, 28),
+                                   CGRectMake(fullWidth - 40, 12, 30, 30),
                                    self,
                                    @selector(expandGroupButton:),
                                    hoExpandedGroup == group);
     arrow.tag = group;
     [header addSubview:arrow];
 
-    CGFloat nextY = y + 66;
+    CGFloat nextY = y + 60;
     if (hoExpandedGroup == group) {
         NSInteger count = toggles.count + actions.count;
-        CGFloat rowHeight = 42.0;
+        CGFloat rowHeight = 44.0;
         CGFloat containerX = x + 10.0;
         CGFloat containerWidth = fullWidth - 20.0;
         CGFloat containerHeight = count * rowHeight + 12.0;
         UIView *children = [[UIView alloc] initWithFrame:CGRectMake(containerX, nextY, containerWidth, containerHeight)];
         children.tag = HO_OPACITY_CARD_TAG;
         children.backgroundColor = card;
-        children.layer.cornerRadius = 10;
+        children.layer.cornerRadius = 12;
         children.layer.borderWidth = 1.2;
         children.layer.borderColor = accent.CGColor;
         children.clipsToBounds = YES;
         [view addSubview:children];
 
-        UIView *connector = [[UIView alloc] initWithFrame:CGRectMake(x + fullWidth - 27.0, y + 58.0, 2.0, 8.0)];
+        UIView *connector = [[UIView alloc] initWithFrame:CGRectMake(x + fullWidth - 27.0, y + 54.0, 2.0, 8.0)];
         connector.backgroundColor = accent;
         [view addSubview:connector];
 
         for (NSInteger index = 0; index < count; index++) {
-            CGRect frame = CGRectMake(8.0, 6.0 + index * rowHeight, containerWidth - 16.0, rowHeight - 4.0);
+            CGRect frame = CGRectMake(8.0, 6.0 + index * rowHeight, containerWidth - 16.0, rowHeight - 5.0);
             if (index < (NSInteger)toggles.count) {
                 HOToggle toggle = (HOToggle)toggles[index].integerValue;
                 HOTile *tile = [self tileWithTitle:HOFeatureTitle(toggle) index:toggle frame:frame];
@@ -2302,15 +2330,12 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
                 tile.backgroundColor = card;
                 tile.titleLabel.font = [UIFont boldSystemFontOfSize:11];
                 tile.titleLabel.numberOfLines = 1;
-                tile.titleEdgeInsets = UIEdgeInsetsMake(0.0, 16.0, 0.0, 0.0);
                 [tile setTitleColor:[self textColor] forState:UIControlStateNormal];
-                UIImageView *glyph = HOIconView(HOIconForActionTitle(action[0]), 14.0, [self textColor]);
-                glyph.frame = CGRectMake(8.0, (frame.size.height - 14.0) / 2.0, 14.0, 14.0);
-                [tile addSubview:glyph];
+                HOIconAttachTrailingIcon(tile, HOIconForActionSelector(action[1]), [self textColor]);
                 [children addSubview:tile];
             }
         }
-        nextY += containerHeight + 8.0;
+        nextY += containerHeight + 10.0;
     }
     return nextY;
 }
@@ -2387,10 +2412,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     NSString *languageTitle = languageNames[(NSUInteger)MIN(MAX(hoLanguage, 0), 4)];
     UIButton *languageButton = [self buttonWithTitle:languageTitle frame:CGRectMake(fullWidth - 150, 14, 138, 36) action:@selector(languageTapped) target:self];
     languageButton.titleLabel.font = [UIFont systemFontOfSize:12];
-    languageButton.titleEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 16.0);
-    UIImageView *languageGlyph = HOIconView(HOIconGlyphGlobe, 14.0, [self textColor]);
-    languageGlyph.frame = CGRectMake(112.0, 11.0, 14.0, 14.0);
-    [languageButton addSubview:languageGlyph];
+    HOIconAttachTrailingIcon(languageButton, HOIconGlyphGlobe, [self textColor]);
     [languageRow addSubview:languageButton];
     [view addSubview:languageRow];
 
@@ -2401,10 +2423,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     [apiRow addSubview:[self labelWithText:@"API" frame:CGRectMake(12, 20, 100, 24) fontSize:13 bold:YES]];
     UIButton *apiButton = [self buttonWithTitle:@"API" frame:CGRectMake(fullWidth - 112, 14, 100, 36) action:@selector(toggleAPISection) target:self];
     apiButton.titleLabel.font = [UIFont systemFontOfSize:12];
-    apiButton.titleEdgeInsets = UIEdgeInsetsMake(0.0, 0.0, 0.0, 16.0);
-    UIImageView *apiGlyph = HOIconView(hoAPIShown ? HOIconGlyphChevronUp : HOIconGlyphChevronDown, 14.0, [self textColor]);
-    apiGlyph.frame = CGRectMake(76.0, 11.0, 14.0, 14.0);
-    [apiButton addSubview:apiGlyph];
+    HOIconAttachTrailingIcon(apiButton, hoAPIShown ? HOIconGlyphChevronUp : HOIconGlyphChevronDown, [self textColor]);
     [apiRow addSubview:apiButton];
     [view addSubview:apiRow];
 
