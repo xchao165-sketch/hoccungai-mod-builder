@@ -1696,7 +1696,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     panel.transform = CGAffineTransformMakeScale(hoMenuScale * 0.96, hoMenuScale * 0.96);
     hoMenuWindow.hidden = NO;
     hoMenuWindow.alpha = 1.0;
-    [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
         panel.alpha = 1.0;
         panel.transform = CGAffineTransformMakeScale(hoMenuScale, hoMenuScale);
     } completion:nil];
@@ -1849,7 +1849,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         HOLocalized5(@"Cài đặt", @"Settings", @"设置", @"Réglages", @"Ajustes"),
         HOLocalized5(@"Tài khoản", @"Account", @"账户", @"Compte", @"Cuenta")
     ];
-    NSArray<NSString *> *tabIcons = @[@"◇", @"⚙", @"◎"];
+    NSArray<NSString *> *tabIcons = @[@"◈", @"⚙", @"◉"];
     CGFloat tabGap = 6.0;
     CGFloat tabHeight = (height - 8.0 - tabGap * 2.0) / 3.0;
     for (NSInteger index = 0; index < tabTitles.count; index++) {
@@ -1873,11 +1873,11 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     NSInteger safeTab = MIN(MAX(hoTab, 0), 2);
     [scroll addSubview:[self labelWithText:tabTitles[safeTab] frame:CGRectMake(10, 8, 120, 24) fontSize:14 bold:YES]];
     SEL themeAction = hoTheme == 0 ? @selector(useLightTheme) : @selector(useDarkTheme);
-    UIButton *themeButton = [self buttonWithTitle:hoTheme == 0 ? @"☾" : @"☀" frame:CGRectMake(contentWidth - 62, 6, 26, 26) action:themeAction target:self];
-    themeButton.titleLabel.font = [UIFont systemFontOfSize:16];
+    UIButton *themeButton = [self buttonWithTitle:hoTheme == 0 ? @"☾" : @"◐" frame:CGRectMake(contentWidth - 62, 6, 26, 26) action:themeAction target:self];
+    themeButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
     [scroll addSubview:themeButton];
-    UIButton *closeButton = [self buttonWithTitle:@"×" frame:CGRectMake(contentWidth - 28, 6, 22, 26) action:@selector(minimize) target:self];
-    closeButton.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    UIButton *closeButton = [self buttonWithTitle:@"✕" frame:CGRectMake(contentWidth - 28, 6, 22, 26) action:@selector(minimize) target:self];
+    closeButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     [scroll addSubview:closeButton];
 
     if (hoTab == 0) {
@@ -1921,8 +1921,8 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     y = [self buildGroupInView:view y:y group:3 title:HOLocalized5(@"Bypass", @"Bypass", @"绕过", @"Bypass", @"Bypass") accent:accent off:off card:card toggles:bypassToggles actions:@[]];
     y += 10;
     CGFloat width = view.bounds.size.width - 20;
-    [view addSubview:[self buttonWithTitle:@"Min" frame:CGRectMake(10, y, (width - 8) / 2, 42) action:@selector(minimize) target:self]];
-    [view addSubview:[self buttonWithTitle:@"Zoom" frame:CGRectMake(10 + (width - 8) / 2 + 8, y, (width - 8) / 2, 42) action:@selector(resetZoom) target:self]];
+    [view addSubview:[self buttonWithTitle:@"–" frame:CGRectMake(10, y, (width - 8) / 2, 42) action:@selector(minimize) target:self]];
+    [view addSubview:[self buttonWithTitle:@"⤢" frame:CGRectMake(10 + (width - 8) / 2 + 8, y, (width - 8) / 2, 42) action:@selector(resetZoom) target:self]];
 }
 
 + (CGFloat)buildGroupInView:(UIScrollView *)view y:(CGFloat)y group:(NSInteger)group title:(NSString *)title accent:(UIColor *)accent off:(UIColor *)off card:(UIColor *)card toggles:(NSArray<NSNumber *> *)toggles actions:(NSArray<NSArray<NSString *> *> *)actions {
@@ -1954,9 +1954,10 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     [square addTarget:self action:toggleAction forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:square];
 
-    UIButton *arrow = [self buttonWithTitle:@"▾" frame:CGRectMake(fullWidth - 40, 14, 28, 28) action:@selector(expandGroupButton:) target:self];
+    NSString *arrowGlyph = hoExpandedGroup == group ? @"▴" : @"▾";
+    UIButton *arrow = [self buttonWithTitle:arrowGlyph frame:CGRectMake(fullWidth - 40, 14, 28, 28) action:@selector(expandGroupButton:) target:self];
     arrow.tag = group;
-    arrow.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+    arrow.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     arrow.backgroundColor = hoExpandedGroup == group ? accent : off;
     [arrow setTitleColor:hoExpandedGroup == group ? HOAccentTextColor() : UIColor.whiteColor forState:UIControlStateNormal];
     [header addSubview:arrow];
@@ -2588,7 +2589,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
     }
     UIButton *icon = [self floatingIcon];
     CGPoint target = [self floatingIconCenter];
-    [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.12 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.12 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         panel.center = target;
         panel.transform = CGAffineTransformMakeScale(0.12, 0.12);
         panel.alpha = 0.0;
@@ -2600,7 +2601,7 @@ static void HOOpenQuestionSet(NSDictionary *entry) {
         icon.transform = CGAffineTransformMakeScale(0.25, 0.25);
         [hoMenuWindow addSubview:icon];
         hoIconVisible = YES;
-        [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.62 initialSpringVelocity:0.2 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
             icon.alpha = 1.0;
             icon.transform = CGAffineTransformIdentity;
         } completion:nil];
